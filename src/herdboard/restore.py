@@ -6,9 +6,14 @@ herdboard keeps one record for each pane it wants back, and the Herdr startup ho
 `herdboard restore-panes`, which runs the recorded command again in each matching pane.
 
 A record is one JSON file in `<state>/herdboard/restore/`, with the string fields
-`workspace_id`, `label`, `cwd` and `command`. Pane IDs can change over a restore, so a record
-matches every pane with the same workspace, label and working directory. Any tool can write a
-record in this format.
+`workspace_id`, `label`, `cwd`, `command` and `session`. Pane IDs can change over a restore, so a
+record matches every pane with the same workspace, label and working directory. Any tool can write
+a record in this format.
+
+Each Herdr session (`herdr --session NAME`) has its own panes and workspace IDs, but all sessions
+share the state folder. `session` is the socket path that Herdr gives its panes and plugin
+commands in `HERDR_SOCKET_PATH`, and herdboard reads and drops only the records of its own
+session. A record without `session` belongs to no session, and herdboard leaves it alone.
 """
 
 from __future__ import annotations
@@ -35,8 +40,13 @@ def restore_dir() -> Path:
     return state_dir() / "restore"
 
 
-def _record_path(workspace_id: str, label: str, cwd: str) -> Path:
-    key = hashlib.sha256("\0".join((workspace_id, label, cwd)).encode()).hexdigest()[:20]
+def _session() -> str:
+    """The Herdr session that this process runs in, named by its socket path."""
+    return os.environ.get("HERDR_SOCKET_PATH", "")
+
+
+def _record_path(session: str, workspace_id: str, label: str, cwd: str) -> Path:
+    key = hashlib.sha256("\0".join((session, workspace_id, label, cwd)).encode()).hexdigest()[:20]
     return restore_dir() / f"{key}.json"
 
 
@@ -45,8 +55,9 @@ def remember(workspace_id: str, label: str, cwd: str, command: str) -> None:
 
     Best effort: a pane without a record only comes back as a shell.
     """
-    path = _record_path(workspace_id, label, cwd)
-    record = {"workspace_id": workspace_id, "label": label, "cwd": cwd, "command": command}
+    session = _session()
+    path = _record_path(session, workspace_id, label, cwd)
+    record = {"workspace_id": workspace_id, "label": label, "cwd": cwd, "command": command, "session": session}
     temp = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -75,6 +86,8 @@ def remember_pane(pane_id: str, command: str) -> None:
 
 
 def _records() -> list[tuple[Path, dict]]:
+    """The valid records of this Herdr session."""
+    session = _session()
     found = []
     try:
         paths = sorted(restore_dir().glob("*.json"))
@@ -85,13 +98,17 @@ def _records() -> list[tuple[Path, dict]]:
             record = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if isinstance(record, dict) and all(isinstance(record.get(field), str) and record[field] for field in FIELDS):
+        if (
+            isinstance(record, dict)
+            and all(isinstance(record.get(field), str) and record[field] for field in FIELDS)
+            and record.get("session") == session
+        ):
             found.append((path, record))
     return found
 
 
 def forget(workspace_id: str, label: str | None = None) -> None:
-    """Drop the records of a workspace, or of the panes with one label in it."""
+    """Drop this session's records of a workspace, or of the panes with one label in it."""
     for path, record in _records():
         if record["workspace_id"] == workspace_id and (label is None or record["label"] == label):
             path.unlink(missing_ok=True)
@@ -120,7 +137,7 @@ def _process_info(pane_id: str) -> dict | None:
 
 
 def restore_panes() -> None:
-    """Run each record's command in its restored panes, and drop the records with no pane."""
+    """Run each record of this session in its restored panes, and drop the records with no pane."""
     records = _records()
     if not records:
         return
