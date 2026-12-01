@@ -18,7 +18,7 @@ from .linear_cards import LINEAR_REF
 from .linear_source import state_dir
 from .model import DuplicateIdError, HerdboardError, NotFoundError
 from .paths import card_dir
-from .start import REPOLESS, _read, find_record, herdr, new_comments_label
+from .start import REPOLESS, _read, find_record, herdr, new_comments_label, pr_feedback
 
 CHECK_ITEM = re.compile(r"^\s*[-*+] \[(?P<mark>.)\] ")
 PR_NUMBER = re.compile(r"/pull/(\d+)")
@@ -151,11 +151,11 @@ def _work_line(data: dict, width: int) -> Text:
     number = PR_NUMBER.search(record.get("pr_url") or "")
     if number:
         parts.append(" ".join(part for part in (f"PR #{number.group(1)}", record.get("pr_state")) if part))
-        if record.get("pr_state") == "open":
-            if record.get("pr_ci") == "failed":
-                parts.append("CI failed")
-            if record.get("pr_new_comments"):
-                parts.append(new_comments_label(record["pr_new_comments"]))
+        ci, comments, more = pr_feedback(record)
+        if ci == "failed":
+            parts.append("CI failed")
+        if comments:
+            parts.append(new_comments_label(comments, more))
     return _cut(Text(" · ".join(parts), style="dim"), width)
 
 

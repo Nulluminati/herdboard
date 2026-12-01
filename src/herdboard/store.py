@@ -103,6 +103,8 @@ class CardView:
     # and the count of review comments by others since that commit.
     pr_ci: str | None = None
     pr_new_comments: int = 0
+    # Board-only: True when `pr_new_comments` is a lower limit (the query read a full window).
+    pr_new_comments_more: bool = False
     # Board-only: the URL of the card's pull request, from its start record.
     pr_url: str | None = None
     # Board-only: the kind of agent that `start` started for the card, while its worktree exists.

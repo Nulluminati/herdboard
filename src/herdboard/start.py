@@ -841,18 +841,31 @@ def mark_removed(cards):
         card.worktree_left = bool(path and card.checked and Path(path).exists())
         card.pr_state = record.get("pr_state") if record.get("pr_url") else None
         card.pr_url = record.get("pr_url") or None
-        pr_open = card.pr_state == "open"
-        card.pr_ci = record.get("pr_ci") if pr_open else None
-        card.pr_new_comments = (record.get("pr_new_comments") or 0) if pr_open else 0
+        card.pr_ci, card.pr_new_comments, card.pr_new_comments_more = pr_feedback(record)
         review = record.get("agent_review")
         card.agent_review = review.get("kind") if isinstance(review, dict) else None
         card.pr_writing = isinstance(record.get("pr_write"), dict)
         card.reviewed = _reviewed(record) if card.worktree else None
 
 
-def new_comments_label(count: int) -> str:
-    """The mark for review comments on the open pull request since its head commit."""
-    return f"{count} new comment{'' if count == 1 else 's'}"
+def pr_feedback(record) -> tuple[str | None, int, bool]:
+    """The CI result, the new comment count and whether that count is a lower limit, of the open pull request.
+
+    Only what the board read for the record's current `pr_url`: a new pull request of the
+    card shows no marks of the last one.
+    """
+    url = record.get("pr_url")
+    if not url or record.get("pr_state") != "open" or record.get("pr_feedback_url") != url:
+        return None, 0, False
+    return record.get("pr_ci"), record.get("pr_new_comments") or 0, bool(record.get("pr_new_comments_more"))
+
+
+def new_comments_label(count: int, more: bool = False) -> str:
+    """The mark for review comments on the open pull request since its head commit.
+
+    `more` marks a lower limit: the query read a full window of new comments.
+    """
+    return f"{count}{'+' if more else ''} new comment{'' if count == 1 and not more else 's'}"
 
 
 def _reviewed(record) -> str | None:

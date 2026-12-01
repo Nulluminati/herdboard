@@ -444,7 +444,25 @@ class PullRequestStateTests(OpenPullRequestTestCase):
         merge.refresh_pr_states()
         card = self.store.show(self.card.ref)
         start.mark_removed([card])
-        self.assertEqual((card.pr_ci, card.pr_new_comments), ("failed", 2))
+        self.assertEqual((card.pr_ci, card.pr_new_comments, card.pr_new_comments_more), ("failed", 2, False))
+
+    def test_a_new_pull_request_does_not_show_the_marks_of_the_last_one(self):
+        self.gh.ci = "FAILURE"
+        self.gh.comments = [("reviewer", "2026-12-01T10:05:00Z")]
+        self.age_check(61)
+        merge.refresh_pr_states()
+        path = start.state_dir() / "starts.json"
+        records = json.loads(path.read_text())
+        records[self.card.ref].update(pr_url="https://github.com/acme/api/pull/8", pr_state="open")
+        path.write_text(json.dumps(records))
+        card = self.store.show(self.card.ref)
+        start.mark_removed([card])
+        self.assertEqual((card.pr_ci, card.pr_new_comments), (None, 0))
+        self.gh.graphql_fails = True
+        self.age_check(61)
+        merge.refresh_pr_states()
+        record = self.records()[self.card.ref]
+        self.assertEqual((record["pr_ci"], record["pr_new_comments"], record["pr_head"]), (None, 0, None))
 
     def test_one_graphql_call_reads_the_pull_request(self):
         self.age_check(61)
@@ -525,6 +543,7 @@ class PullRequestFeedbackReadTests(unittest.TestCase):
                 "new_comments": 2,
                 "private": True,
                 "latest": "2026-12-01T11:00:00+00:00",
+                "more": False,
             },
         )
 
@@ -563,6 +582,16 @@ class PullRequestFeedbackReadTests(unittest.TestCase):
         )
         self.assertEqual(merge.read_pr_feedback(answer)["latest"], "2026-12-01T10:07:00+00:00")
         self.assertIsNone(merge.read_pr_feedback(feedback_answer())["latest"])
+
+    def test_a_full_query_window_of_new_comments_is_a_lower_limit(self):
+        newer = [("ana", f"2026-12-01T11:{m % 60:02d}:00Z") for m in range(100)]
+        self.assertTrue(merge.read_pr_feedback(feedback_answer(comments=newer))["more"])
+        older = [("ana", "2026-12-01T09:00:00Z")] + newer[1:]
+        self.assertFalse(merge.read_pr_feedback(feedback_answer(comments=older))["more"])
+        self.assertFalse(merge.read_pr_feedback(feedback_answer(comments=newer[:99]))["more"])
+        inline = [("bo", "2026-12-01T11:00:00Z")] * 100
+        reviews = [review("bo", "COMMENTED", "", inline)]
+        self.assertTrue(merge.read_pr_feedback(feedback_answer(reviews=reviews))["more"])
 
     def test_an_answer_without_a_pull_request_is_an_error(self):
         with self.assertRaises((KeyError, TypeError, ValueError)):
@@ -619,7 +648,7 @@ class PullRequestFeedbackTests(OpenPullRequestTestCase):
             "Decide for each comment whether you agree with it. Do not fix a comment blindly. "
             "Fix what you agree with, and fix failed checks that your change caused. "
             f'While you work, keep the card in In progress: `{command} --json move {self.card.ref} "In progress"`. '
-            f"Commit the fixes. Check the state with `gh pr view {url} --json state`. "
+            f"Commit the fixes. Check the state of the pull request with `gh pr view {url} --json state`. "
             "If the pull request is no longer open, do not push: log that and stop. "
             f"Else push the fixes to the open pull request with `{command} --json merge {self.card.ref} --pr`, "
             f"then move the card back to Review: `{command} --json move {self.card.ref} Review`. "
@@ -673,6 +702,21 @@ class PullRequestFeedbackTests(OpenPullRequestTestCase):
             self.feedback_log()[1],
             f"PR feedback: new review comments since the last notice (50 in total): {self.gh.url}",
         )
+
+    def test_a_full_query_window_is_logged_as_a_lower_limit(self):
+        self.gh.comments = [("ana", "2026-12-01T10:30:00Z")] * 100
+        self.poll()
+        self.assertEqual(self.feedback_log(), [f"PR feedback: 100+ new review comments: {self.gh.url}"])
+        self.gh.comments = self.gh.comments[1:] + [("bo", "2026-12-01T11:00:00Z")]
+        self.poll()
+        self.assertEqual(
+            self.feedback_log()[1],
+            f"PR feedback: new review comments since the last notice (100+ in total): {self.gh.url}",
+        )
+        card = self.store.show(self.card.ref)
+        start.mark_removed([card])
+        self.assertEqual((card.pr_new_comments, card.pr_new_comments_more), (100, True))
+        self.assertEqual(start.new_comments_label(100, True), "100+ new comments")
 
     def test_a_new_pull_request_of_the_card_starts_its_feedback_again(self):
         self.gh.private = False
@@ -775,6 +819,24 @@ class PullRequestFeedbackTests(OpenPullRequestTestCase):
         with patch.object(self.fake.__class__, "__call__", push_and_second_board):
             self.poll()
         self.assertEqual(self.records()[self.card.ref]["pr_told"]["head"], "b" * 40)
+        self.poll()
+        self.assertEqual(len(self.prompts()), 2)
+
+    def test_a_later_notice_of_a_second_board_on_the_same_head_stays(self):
+        self.gh.comments = [("ana", "2026-12-01T10:05:00Z")]
+        prompt = self.fake.__class__.__call__
+        second = []
+
+        def second_board(fake, argv, timeout=120):
+            if argv[1:3] == ["agent", "prompt"] and not second:
+                second.append(True)
+                self.gh.comments.append(("bo", "2026-12-01T10:09:00Z"))
+                self.poll()
+            return prompt(fake, argv, timeout)
+
+        with patch.object(self.fake.__class__, "__call__", second_board):
+            self.poll()
+        self.assertEqual(self.records()[self.card.ref]["pr_told"]["comments"], 2)
         self.poll()
         self.assertEqual(len(self.prompts()), 2)
 

@@ -232,7 +232,7 @@ A push of a new commit resets the count. The count stays until that push, also a
 
 When the count grows, a comment is newer than the last one told, or CI fails on a head commit that herdboard has not told about, herdboard:
 
-1. Logs `PR feedback: 2 new review comments, CI failed: <url>`. A later comment on the same head commit logs `PR feedback: 1 more review comment (3 in total): <url>`. When the count does not grow (the query reads at most 100 comments, or a comment was deleted), it logs `PR feedback: new review comments since the last notice (3 in total): <url>`.
+1. Logs `PR feedback: 2 new review comments, CI failed: <url>`. A later comment on the same head commit logs `PR feedback: 1 more review comment (3 in total): <url>`. When the count does not grow (the query reads at most 100 comments, or a comment was deleted), it logs `PR feedback: new review comments since the last notice (3 in total): <url>`. A count with `+`, such as `100+`, is a lower limit: the query read a full window of new comments.
 2. Shows a Herdr notification.
 3. Prompts the card's live work agent, and logs `Told agent <name>: PR feedback.`
 
@@ -244,7 +244,7 @@ On a public repository, herdboard sends no prompt by default, because any GitHub
 
 herdboard also sends no prompt when the agent does not run, when a factory run of the card is active, or when the board runs in the agent's own pane. The marks, the log entry and the notification still happen. herdboard does not keep the prompt for a later agent, and it does not move the card.
 
-A new pull request of the card starts over: herdboard forgets what it told, the CI count and the public-repository note of the last one.
+A new pull request of the card starts over: herdboard forgets what it told, the CI count and the public-repository note of the last one. The card shows no `CI failed` or comment marks until the board reads the new pull request.
 
 After CI fails on 3 pushes in a row that the agent was told about, herdboard logs `PR feedback: CI failed on 3 pushes in a row; no more CI prompts to the agent.` and stops the CI prompts. New comments still prompt the agent, and those prompts do not name the failed CI. A head commit whose CI passes resets the count.
 

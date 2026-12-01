@@ -148,7 +148,7 @@ PR_FEEDBACK_PROMPT = (
     "Decide for each comment whether you agree with it. Do not fix a comment blindly. "
     "Fix what you agree with, and fix failed checks that your change caused. "
     'While you work, keep the card in In progress: `{command} --json move {ref} "In progress"`. '
-    "Commit the fixes. Check the state with `gh pr view {url} --json state`. "
+    "Commit the fixes. Check the state of the pull request with `gh pr view {url} --json state`. "
     "If the pull request is no longer open, do not push: log that and stop. "
     "Else push the fixes to the open pull request with `{command} --json merge {ref} --pr`, "
     "then move the card back to Review: `{command} --json move {ref} Review`. "
@@ -168,7 +168,8 @@ def read_pr_feedback(answer: dict) -> dict:
     """The state, head commit, CI result and new comment count from the answer to `PR_QUERY`.
 
     `private` is True only for a private repository. `latest` is the time of the latest new
-    comment, or None. A new comment is a conversation comment,
+    comment, or None. `more` is True when a window of the query is full of new comments, so
+    the count is a lower limit. A new comment is a conversation comment,
     an inline review comment, or a submitted review that requests changes or has a body,
     made after the head commit by someone other than the viewer. The viewer is the user,
     whose token the agent also uses. Raises KeyError, TypeError or ValueError for an answer
@@ -190,6 +191,11 @@ def read_pr_feedback(answer: dict) -> dict:
         login = (item.get("author") or {}).get("login")
         return login != viewer and created(item) is not None and created(item) > since
 
+    def full(nodes, edge) -> bool:
+        # A window of 100 whose item at its open end is new: GitHub may have more new ones.
+        return len(nodes) >= 100 and created(nodes[edge]) is not None and created(nodes[edge]) > since
+
+    more = full(pull["comments"]["nodes"], 0) or full(pull["reviews"]["nodes"], 0)
     items = list(pull["comments"]["nodes"])
     for review in pull["reviews"]["nodes"]:
         if review.get("state") == "PENDING":
@@ -198,6 +204,7 @@ def read_pr_feedback(answer: dict) -> dict:
         if review.get("state") == "CHANGES_REQUESTED" or review.get("body"):
             items.append(review)
         items += review["comments"]["nodes"]
+        more = more or full(review["comments"]["nodes"], -1)
     new_times = [created(item) for item in items if new(item)]
     return {
         "state": pull["state"].lower(),
@@ -206,6 +213,7 @@ def read_pr_feedback(answer: dict) -> dict:
         "new_comments": len(new_times),
         "private": repository.get("isPrivate") is True,
         "latest": max(new_times).isoformat() if new_times else None,
+        "more": more,
     }
 
 
@@ -240,15 +248,17 @@ def _summary(notice: dict, ci: bool) -> str:
     parts = []
     if notice["new_comments"]:
         total, before = notice["comments"], notice["comments_told"]
+        # A full query window makes the total a lower limit.
+        shown = f"{total}+" if notice.get("more") else str(total)
         more = total - before
         if before and more > 0:
-            parts.append(f"{more} more review comment{'' if more == 1 else 's'} ({total} in total)")
+            parts.append(f"{more} more review comment{'' if more == 1 else 's'} ({shown} in total)")
         elif before:
             # A later comment with no growth of the count: the query window is full, or a
             # comment was deleted. The number of new ones is not known.
-            parts.append(f"new review comments since the last notice ({total} in total)")
+            parts.append(f"new review comments since the last notice ({shown} in total)")
         else:
-            parts.append(f"{total} new review comment{'' if total == 1 else 's'}")
+            parts.append(f"{shown} new review comment{'' if total == 1 and shown == '1' else 's'}")
     if ci:
         parts.append("CI failed")
     return ", ".join(parts)
@@ -283,6 +293,7 @@ def _feedback_notice(record) -> dict | None:
         "new_ci": new_ci,
         "comments": comments,
         "comments_told": told["comments"],
+        "more": bool(record.get("pr_new_comments_more")),
         "told": now_told,
     }
 
@@ -405,6 +416,11 @@ def refresh_pr_states(now: float | None = None, store=None, config_file: Path | 
                         pr_ci_fail_streak=0,
                         pr_ci_capped=False,
                         pr_public_noted=False,
+                        pr_head=None,
+                        pr_ci=None,
+                        pr_new_comments=0,
+                        pr_new_comments_more=False,
+                        pr_new_latest=None,
                     )
                 if feedback is None:
                     # A failed read keeps what the board knew.
@@ -417,6 +433,7 @@ def refresh_pr_states(now: float | None = None, store=None, config_file: Path | 
                 record["pr_new_comments"] = feedback["new_comments"]
                 record["pr_private"] = feedback["private"]
                 record["pr_new_latest"] = feedback["latest"]
+                record["pr_new_comments_more"] = feedback["more"]
                 if feedback["ci"] == "passed":
                     record["pr_ci_fail_streak"] = 0
                     record["pr_ci_capped"] = False
@@ -436,8 +453,9 @@ def refresh_pr_states(now: float | None = None, store=None, config_file: Path | 
                 records = _read(path)
                 saved = records.get(key)
                 if isinstance(saved, dict) and saved.get("pr_url") == url:
-                    if saved.get("pr_head") != notice["told"]["head"]:
-                        # A push came during the notice: what was told of the new head stays.
+                    if saved.get("pr_telling") != notice["told"]:
+                        # Another board told a later notice (a new comment or a push) during
+                        # this one, or a new pull request started over: what it told stays.
                         changes.pop("pr_told", None)
                     saved.update(changes)
                     if saved.get("pr_telling") == notice["told"]:

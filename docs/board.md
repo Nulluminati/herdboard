@@ -152,7 +152,7 @@ The markers below the card are:
 | `PR: writing` | An agent writes the pull request description. The writer's Herdr state follows, such as `PR: writing ◐` |
 | `PR open`, `PR merged`, `PR closed` | The state of the card's pull request. The board reads it at most once a minute |
 | `CI failed` (red) | The checks of the open pull request's head commit failed |
-| `2 new comments` (yellow) | New review comments by others on the open pull request: comments newer than the commit time of its head commit. The count stays until the next push, also after the agent replies. See [PR feedback](work-on-a-card.md#pr-feedback) |
+| `2 new comments` (yellow) | New review comments by others on the open pull request: comments newer than the commit time of its head commit. The count stays until the next push, also after the agent replies. `100+` means the query read a full window of 100 new comments, so there can be more. See [PR feedback](work-on-a-card.md#pr-feedback) |
 | `worktree removed` | The card's worktree folder is gone |
 | `worktree still exists` | The card is in Done, but its worktree is still there. Run `finish` |
 | `+12 −3` | The lines that the card's worktree adds (green) and removes (red) since its branch left the base: the branch commits, the uncommitted edits and the untracked text files. The card detail also shows the number of changed files |

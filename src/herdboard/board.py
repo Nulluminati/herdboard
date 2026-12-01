@@ -811,7 +811,8 @@ def card_face(
         if card.pr_ci == "failed":
             add(Text(icon_label("ci/failed", "CI failed", icon_style), style="bold red"))
         if card.pr_new_comments:
-            add(Text(icon_label("comments", new_comments_label(card.pr_new_comments), icon_style), style="bold yellow"))
+            label = new_comments_label(card.pr_new_comments, card.pr_new_comments_more)
+            add(Text(icon_label("comments", label, icon_style), style="bold yellow"))
     if card.worktree_left:
         add(Text(icon_label("branch", "worktree still exists", icon_style), style="bold yellow"))
     if card.changes is not None:
@@ -6087,6 +6088,7 @@ class HerdboardApp(App):
                     card.pr_state,
                     card.pr_ci,
                     card.pr_new_comments,
+                    card.pr_new_comments_more,
                     card.agent_review,
                     card.pr_writing,
                     card.planning,

@@ -544,6 +544,7 @@ def _card_dict(card: CardView) -> dict:
         data["pr_state"],
         data["pr_ci"],
         data["pr_new_comments"],
+        data["pr_new_comments_more"],
         data["parent_title"],
         data["sub_cards"],
         data["agent_review"],

@@ -1072,6 +1072,7 @@ class StartBoardTests(PilotTestCase):
             "worktree_path": str(path),
             "pr_url": "https://github.com/acme/api/pull/7",
             "pr_state": "open",
+            "pr_feedback_url": "https://github.com/acme/api/pull/7",
             "pr_ci": "failed",
             "pr_new_comments": 2,
         }
