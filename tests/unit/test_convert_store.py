@@ -327,6 +327,26 @@ class ConvertStoreTests(ConvertTestCase):
             self.convert(dry_run=True)
         self.assertIn(str(self.todos / "projects" / "inbox.md"), str(caught.exception))
 
+    def assert_board_name_is_refused(self, file_name):
+        sentinel = "unrelated text\n"
+        (self.todos / "board.toml").write_text(sentinel)
+        source = self.todos / "projects" / file_name
+        source.write_text("## Todo\n\n- [ ] Escape ^tabc\n")
+        with self.assertRaises(ConvertError) as caught:
+            self.convert()
+        self.assertIn(str(source), str(caught.exception))
+        self.assertTrue(source.is_file())
+        self.assertFalse((self.todos / "boards").exists())
+        self.assertFalse((self.todos / "boards.tmp").exists())
+        self.assertFalse((self.todos / "cards").exists())
+        self.assertEqual((self.todos / "board.toml").read_text(), sentinel)
+
+    def test_a_project_named_dot_dot_is_refused(self):
+        self.assert_board_name_is_refused("...md")
+
+    def test_a_project_named_dot_is_refused(self):
+        self.assert_board_name_is_refused("..md")
+
     def test_space_indents_keep_their_nesting(self):
         (self.todos / "projects" / "zeta.md").write_text(
             "## Todo\n\n- [ ] Two spaces ^tzk2\n  Body\n  - [ ] item\n    - nested\n"
