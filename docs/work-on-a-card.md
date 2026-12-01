@@ -240,7 +240,9 @@ The prompt names the pull request and what is new, but no text from GitHub. It t
 
 Each board claims a notice in the start record before it tells it, so two open boards tell the same feedback once. A failed prompt still counts as told: herdboard does not keep a prompt for later.
 
-herdboard sends no prompt when the agent does not run, when a factory run of the card is active, or when the board runs in the agent's own pane. The marks, the log entry and the notification still happen. herdboard does not keep the prompt for a later agent, and it does not move the card.
+On a public repository, herdboard sends no prompt by default, because any GitHub user can comment there. It logs `No PR feedback prompt to the agent: the repository is public. ...` instead. The `pr_feedback_prompt` setting in the config or in the board's `board.toml` changes this: `all` also prompts on public repositories, and `off` never prompts. See [configuration](configuration.md).
+
+herdboard also sends no prompt when the agent does not run, when a factory run of the card is active, or when the board runs in the agent's own pane. The marks, the log entry and the notification still happen. herdboard does not keep the prompt for a later agent, and it does not move the card.
 
 After CI fails on 3 pushes in a row that the agent was told about, herdboard logs `PR feedback: CI failed on 3 pushes in a row; no more CI prompts to the agent.` and stops the CI prompts. New comments still prompt the agent, and those prompts do not name the failed CI. A head commit whose CI passes resets the count.
 

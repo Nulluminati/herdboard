@@ -109,6 +109,7 @@ PR_QUERY = """
 query($owner: String!, $name: String!, $number: Int!) {
   viewer { login }
   repository(owner: $owner, name: $name) {
+    isPrivate
     pullRequest(number: $number) {
       state
       headRefOid
@@ -130,6 +131,12 @@ CI_STATES = {"SUCCESS": "passed", "FAILURE": "failed", "ERROR": "failed", "PENDI
 CI_PROMPT_LIMIT = 3
 CI_PROMPT_LIMIT_MESSAGE = (
     f"PR feedback: CI failed on {CI_PROMPT_LIMIT} pushes in a row; no more CI prompts to the agent."
+)
+# Any GitHub user can comment on a public repository's pull request, so by default the agent
+# gets no prompt there: a comment could try to steer it.
+PUBLIC_NO_PROMPT_MESSAGE = (
+    "No PR feedback prompt to the agent: the repository is public. "
+    'Set pr_feedback_prompt = "all" in the config or the board to allow it.'
 )
 # The prompt names the pull request and the counts only: text from GitHub never goes in it.
 PR_FEEDBACK_PROMPT = (
@@ -158,14 +165,16 @@ def _time(text: str) -> datetime:
 def read_pr_feedback(answer: dict) -> dict:
     """The state, head commit, CI result and new comment count from the answer to `PR_QUERY`.
 
-    A new comment is a conversation comment, an inline review comment, or a submitted review
-    that requests changes or has a body, made after the head commit by someone other than the
-    viewer. The viewer is the user, whose token the agent also uses. Raises KeyError,
-    TypeError or ValueError for an answer that is not one.
+    `private` is True only for a private repository. A new comment is a conversation comment,
+    an inline review comment, or a submitted review that requests changes or has a body,
+    made after the head commit by someone other than the viewer. The viewer is the user,
+    whose token the agent also uses. Raises KeyError, TypeError or ValueError for an answer
+    that is not one.
     """
     data = answer["data"]
     viewer = data["viewer"]["login"]
-    pull = data["repository"]["pullRequest"]
+    repository = data["repository"]
+    pull = repository["pullRequest"]
     commit = pull["commits"]["nodes"][-1]["commit"]
     since = _time(commit["committedDate"])
     rollup = commit.get("statusCheckRollup") or {}
@@ -188,6 +197,7 @@ def read_pr_feedback(answer: dict) -> dict:
         "head": pull["headRefOid"],
         "ci": CI_STATES.get(rollup.get("state")),
         "new_comments": sum(1 for item in items if new(item)),
+        "private": repository.get("isPrivate") is True,
     }
 
 
@@ -262,6 +272,21 @@ def _feedback_notice(record) -> dict | None:
     }
 
 
+def _prompt_setting(store, ref, record) -> str:
+    """The `pr_feedback_prompt` of the card's board, else of the config. Without a store: "private"."""
+    if store is None:
+        return "private"
+    try:
+        if LINEAR_REF.match(ref):
+            path = next((p for p in store.board_paths() if store.board_meta(p).repo == record.get("repository")), None)
+        else:
+            path = store.show(ref).path
+        meta = store.board_meta(path) if path is not None else None
+    except HerdboardError:
+        meta = None
+    return (meta.pr_feedback_prompt if meta else None) or store.config.pr_feedback_prompt
+
+
 def _tell_feedback(store, ref, record, notice, config_file) -> dict:
     """Log, notify and prompt the live work agent about new pull request feedback. Best effort.
 
@@ -287,6 +312,12 @@ def _tell_feedback(store, ref, record, notice, config_file) -> dict:
         log(CI_PROMPT_LIMIT_MESSAGE)
         changes["pr_ci_capped"] = True
     if not (notice["new_comments"] or (notice["new_ci"] and not capped)):
+        return changes
+    setting = _prompt_setting(store, ref, record)
+    if setting == "off":
+        return changes
+    if setting == "private" and record.get("pr_private") is not True:
+        log(PUBLIC_NO_PROMPT_MESSAGE)
         return changes
     if os.environ.get("HERDR_PANE_ID") == record.get("pane_id"):
         return changes
@@ -358,6 +389,7 @@ def refresh_pr_states(now: float | None = None, store=None, config_file: Path | 
                 record["pr_head"] = feedback["head"]
                 record["pr_ci"] = feedback["ci"]
                 record["pr_new_comments"] = feedback["new_comments"]
+                record["pr_private"] = feedback["private"]
                 if feedback["ci"] == "passed":
                     record["pr_ci_fail_streak"] = 0
                     record["pr_ci_capped"] = False

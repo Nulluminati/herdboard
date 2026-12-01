@@ -283,6 +283,10 @@ class BoardFile:
     def merge(self, value: str | None) -> None:
         self._set_scalar("merge", value)
 
+    @property
+    def pr_feedback_prompt(self) -> str | None:
+        return self._scalar("pr_feedback_prompt")
+
     def tables(self, key: str) -> list[dict]:
         """The array of tables under `key` as plain values; empty when the key is not there."""
         value = self.doc.get(key)
@@ -361,7 +365,7 @@ def parse_board(text: str, path: Path) -> BoardFile:
     doc = _toml(text, path)
     if doc.get("format") != FORMAT:
         raise FormatError(f"{path}: unknown board format {doc.get('format')!r}; this herdboard reads format {FORMAT}")
-    for key in ("repo", "merge"):
+    for key in ("repo", "merge", "pr_feedback_prompt"):
         if key in doc and not isinstance(doc[key], str):
             raise FormatError(f"{path}: {key!r} must be text")
     # The Linear tables are checked where they are read, so a bad one leaves the board readable.

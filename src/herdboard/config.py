@@ -37,6 +37,9 @@ CLAUDE_THINKING_LEVELS = ("low", "medium", "high", "xhigh", "max")
 THINKING_LEVELS = tuple(dict.fromkeys((*PI_THINKING_LEVELS, *CODEX_THINKING_LEVELS, *CLAUDE_THINKING_LEVELS)))
 
 MERGE_MODES = ("local", "pr")
+# When herdboard prompts a card's agent about new feedback on its pull request: only on a
+# private repository, where strangers cannot comment; on every repository; or never.
+PR_FEEDBACK_PROMPTS = ("private", "all", "off")
 # The names that a card's `#type/<name>` tag takes in `add --type`, `edit --type` and the board.
 DEFAULT_TYPES = ["bug", "feature", "chore", "docs", "refactor"]
 TAG_STYLES = ("outline", "round", "block")
@@ -202,6 +205,9 @@ class Config:
     start_column: str | None = None
     # How `merge` merges a card branch when neither the command nor the board says: "local" or "pr".
     merge: str = "local"
+    # When the board prompts a card's agent about new pull request feedback: "private", "all" or "off".
+    # A board's own `pr_feedback_prompt` wins.
+    pr_feedback_prompt: str = "private"
     # A Textual theme name. The ANSI themes use the terminal's own colors.
     theme: str = "ansi-dark"
     # "outline" draws tag text in its color on a faint tint; "round" draws tag ends with Nerd Font
@@ -725,6 +731,11 @@ def load_config(path: Path | None = None) -> Config:
         if merge not in MERGE_MODES:
             raise HerdboardError(f"{path}: merge must be local or pr")
         config.merge = merge
+    pr_feedback_prompt = _string(path, data, "pr_feedback_prompt")
+    if pr_feedback_prompt is not None:
+        if pr_feedback_prompt not in PR_FEEDBACK_PROMPTS:
+            raise HerdboardError(f"{path}: pr_feedback_prompt must be private, all or off")
+        config.pr_feedback_prompt = pr_feedback_prompt
     tag_style = _string(path, data, "tag_style")
     if tag_style is not None:
         if tag_style not in TAG_STYLES:

@@ -101,6 +101,8 @@ class FakeGh:
         # A non-zero exit code for `api graphql`.
         self.graphql_fails = False
         self.viewer = "me"
+        # The repository of the pull request is private, so the agent gets prompts by default.
+        self.private = True
         self.head = "a" * 40
         self.committed = "2026-12-01T10:00:00Z"
         self.ci = None
@@ -162,7 +164,8 @@ class FakeGh:
             "comments": {"nodes": [comment(*c) for c in self.comments]},
             "reviews": {"nodes": reviews},
         }
-        return {"data": {"viewer": {"login": self.viewer}, "repository": {"pullRequest": pull}}}
+        repository = {"isPrivate": self.private, "pullRequest": pull}
+        return {"data": {"viewer": {"login": self.viewer}, "repository": repository}}
 
 
 class PullRequestTestCase(MergeTestCase):

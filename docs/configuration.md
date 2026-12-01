@@ -14,6 +14,7 @@ mockup_model = "gpt-6.1-sol"                 # the Codex model that `mockup` mak
 # codex_models = ["gpt-5.2-codex"]           # default: visible models in ~/.codex/models_cache.json
 # start_column = "In progress"               # default: linear.columns.started
 merge = "local"            # or "pr"; a board's `merge` in board.toml wins
+pr_feedback_prompt = "private"  # prompt the agent about PR feedback: "private" repos only, "all" or "off"
 theme = "ansi-dark"        # the terminal's own colors; "ansi-light" or any Textual theme name
 tag_style = "outline"      # tag text on a tint of its color; "round" (Nerd Font ends) or "block"
 card_style = "full"        # cards with a border and a detail line; "compact" without both
@@ -67,6 +68,8 @@ canceled = "Done"
 ```
 
 To make pull requests the default for one repository, add `merge = "pr"` to its board's `board.toml`, or press `c` on the board and choose `pr`.
+
+`pr_feedback_prompt` sets when the board prompts a card's agent about new review comments and failed CI on its pull request (see [PR feedback](work-on-a-card.md#pr-feedback)). The default `private` prompts only on a private repository: on a public one, any GitHub user can comment, and a comment could try to steer the agent. `all` prompts on every repository, and `off` never prompts. The card marks, the log entry and the notification show in every case. A board's `pr_feedback_prompt` in `board.toml` wins, so `pr_feedback_prompt = "all"` there allows prompts for one public repository.
 
 `doctor` warns about `complete_markers`, `archive_titles` and `vault_root`. They were settings of the old Markdown boards, and herdboard ignores them. Remove them from the file.
 

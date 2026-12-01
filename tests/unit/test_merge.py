@@ -473,7 +473,7 @@ class PullRequestStateTests(OpenPullRequestTestCase):
         self.assertEqual((record["pr_state"], record["pr_ci"]), ("open", "failed"))
 
 
-def feedback_answer(comments=(), reviews=(), viewer="me", ci=None):
+def feedback_answer(comments=(), reviews=(), viewer="me", ci=None, private=True):
     def comment(login, created):
         return {"author": {"login": login}, "createdAt": created}
 
@@ -481,6 +481,7 @@ def feedback_answer(comments=(), reviews=(), viewer="me", ci=None):
         "data": {
             "viewer": {"login": viewer},
             "repository": {
+                "isPrivate": private,
                 "pullRequest": {
                     "state": "OPEN",
                     "headRefOid": "abc",
@@ -496,7 +497,7 @@ def feedback_answer(comments=(), reviews=(), viewer="me", ci=None):
                     },
                     "comments": {"nodes": [comment(*c) for c in comments]},
                     "reviews": {"nodes": list(reviews)},
-                }
+                },
             },
         }
     }
@@ -516,8 +517,12 @@ class PullRequestFeedbackReadTests(unittest.TestCase):
     def test_comments_by_others_after_the_head_commit_count(self):
         answer = feedback_answer(comments=[("ana", "2026-12-01T10:05:00Z"), ("bot[bot]", "2026-12-01T11:00:00Z")])
         self.assertEqual(
-            merge.read_pr_feedback(answer), {"state": "open", "head": "abc", "ci": None, "new_comments": 2}
+            merge.read_pr_feedback(answer),
+            {"state": "open", "head": "abc", "ci": None, "new_comments": 2, "private": True},
         )
+
+    def test_the_answer_says_whether_the_repository_is_public(self):
+        self.assertFalse(merge.read_pr_feedback(feedback_answer(private=False))["private"])
 
     def test_the_viewer_and_older_comments_do_not_count(self):
         answer = feedback_answer(
@@ -710,6 +715,50 @@ class PullRequestFeedbackTests(OpenPullRequestTestCase):
         with patch.object(merge, "factory_running", broken):
             self.poll()
         self.assertEqual(len(self.feedback_log()), 1)
+        self.assertEqual(self.prompts(), [])
+
+    def set_board_setting(self, line):
+        board = self.board / "board.toml"
+        board.write_text(line + "\n" + board.read_text(encoding="utf-8"), encoding="utf-8")
+
+    def test_a_public_repository_gets_no_prompt_by_default(self):
+        self.gh.private = False
+        self.gh.comments = [("stranger", "2026-12-01T10:05:00Z")]
+        self.poll()
+        record = self.records()[self.card.ref]
+        self.assertEqual((record["pr_new_comments"], record["pr_private"]), (1, False))
+        self.assertEqual(self.feedback_log(), [f"PR feedback: 1 new review comment: {self.gh.url}"])
+        self.assertEqual(len(self.notifications()), 1)
+        self.assertEqual(self.prompts(), [])
+        self.assertIn(merge.PUBLIC_NO_PROMPT_MESSAGE, self.log())
+
+    def test_all_prompts_the_agent_on_a_public_repository(self):
+        self.config.pr_feedback_prompt = "all"
+        self.gh.private = False
+        self.gh.comments = [("ana", "2026-12-01T10:05:00Z")]
+        self.poll()
+        self.assertEqual(self.prompts(), [self.prompt("1 new review comment")])
+
+    def test_off_prompts_no_agent(self):
+        self.config.pr_feedback_prompt = "off"
+        self.gh.ci = "FAILURE"
+        self.poll()
+        self.assertEqual(len(self.feedback_log()), 1)
+        self.assertEqual(self.prompts(), [])
+        self.assertNotIn(merge.PUBLIC_NO_PROMPT_MESSAGE, self.log())
+
+    def test_the_board_setting_wins_over_the_config(self):
+        self.set_board_setting('pr_feedback_prompt = "all"')
+        self.gh.private = False
+        self.gh.comments = [("ana", "2026-12-01T10:05:00Z")]
+        self.poll()
+        self.assertEqual(len(self.prompts()), 1)
+
+    def test_without_a_store_the_default_applies(self):
+        self.gh.private = False
+        self.gh.comments = [("ana", "2026-12-01T10:05:00Z")]
+        self.age_check(61)
+        merge.refresh_pr_states()
         self.assertEqual(self.prompts(), [])
 
     def test_a_failed_gh_sends_nothing(self):

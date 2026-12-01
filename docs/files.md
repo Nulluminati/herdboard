@@ -48,7 +48,7 @@ cards = ["t2a6"]
 ```
 
 - `format` is the version of the store format.
-- `repo` and `merge` are optional. `[[linear-projects]]` and `[[linear-issues]]` hold the linked Linear projects and the pinned issues.
+- `repo`, `merge` and `pr_feedback_prompt` are optional. `[[linear-projects]]` and `[[linear-issues]]` hold the linked Linear projects and the pinned issues.
 - Each `[[column]]` has a `name`, an optional card `limit`, and the IDs of its cards in order. At most one column has `done = true`. Without it, a column named Done is the done column. A move into the done column checks the card, and a move out clears it.
 
 `card.md` is TOML frontmatter between `+++` lines, then the details as plain Markdown:
