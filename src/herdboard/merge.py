@@ -24,6 +24,7 @@ from .factory import factory_running
 from .linear_cards import LINEAR_REF, issue_card
 from .linear_states import refuse
 from .model import HerdboardError
+from .pr_reviews import CI_STATES
 from .start import (
     NEW_REPO,
     REPOLESS,
@@ -125,7 +126,6 @@ query($owner: String!, $name: String!, $number: Int!) {
   }
 }
 """
-CI_STATES = {"SUCCESS": "passed", "FAILURE": "failed", "ERROR": "failed", "PENDING": "pending", "EXPECTED": "pending"}
 # After this many heads in a row with failed CI that the agent was told about, herdboard
 # stops the CI prompts: the agent's fixes do not make the checks pass.
 CI_PROMPT_LIMIT = 3
@@ -148,13 +148,14 @@ PR_FEEDBACK_PROMPT = (
     "Decide for each comment whether you agree with it. Do not fix a comment blindly. "
     "Fix what you agree with, and fix failed checks that your change caused. "
     'While you work, keep the card in In progress: `{command} --json move {ref} "In progress"`. '
-    "Commit the fixes. Push them to the open pull request with `{command} --json merge {ref} --pr`, "
-    "then move the card back to Review. "
+    "Commit the fixes. If the pull request is no longer open, do not push: log that and stop. "
+    "Else push the fixes to the open pull request with `{command} --json merge {ref} --pr`, "
+    "then move the card back to Review: `{command} --json move {ref} Review`. "
     "For each comment that you do not fix, reply on GitHub with `gh pr comment {url}`, "
     "or in its inline thread with "
     "`gh api repos/{owner}/{repo}/pulls/{number}/comments/<comment id>/replies -f body=...`, "
     "and give the reason. "
-    'Log each decision with `{command} log {ref} "..."`.'
+    'Log each decision with `{command} --json log {ref} "..."`.'
 )
 
 
@@ -165,7 +166,8 @@ def _time(text: str) -> datetime:
 def read_pr_feedback(answer: dict) -> dict:
     """The state, head commit, CI result and new comment count from the answer to `PR_QUERY`.
 
-    `private` is True only for a private repository. A new comment is a conversation comment,
+    `private` is True only for a private repository. `latest` is the time of the latest new
+    comment, or None. A new comment is a conversation comment,
     an inline review comment, or a submitted review that requests changes or has a body,
     made after the head commit by someone other than the viewer. The viewer is the user,
     whose token the agent also uses. Raises KeyError, TypeError or ValueError for an answer
@@ -179,10 +181,13 @@ def read_pr_feedback(answer: dict) -> dict:
     since = _time(commit["committedDate"])
     rollup = commit.get("statusCheckRollup") or {}
 
+    def created(item) -> datetime | None:
+        text = item.get("createdAt") or item.get("submittedAt")
+        return _time(text) if text else None
+
     def new(item) -> bool:
         login = (item.get("author") or {}).get("login")
-        created = item.get("createdAt") or item.get("submittedAt")
-        return login != viewer and created is not None and _time(created) > since
+        return login != viewer and created(item) is not None and created(item) > since
 
     items = list(pull["comments"]["nodes"])
     for review in pull["reviews"]["nodes"]:
@@ -192,12 +197,14 @@ def read_pr_feedback(answer: dict) -> dict:
         if review.get("state") == "CHANGES_REQUESTED" or review.get("body"):
             items.append(review)
         items += review["comments"]["nodes"]
+    new_times = [created(item) for item in items if new(item)]
     return {
         "state": pull["state"].lower(),
         "head": pull["headRefOid"],
         "ci": CI_STATES.get(rollup.get("state")),
-        "new_comments": sum(1 for item in items if new(item)),
+        "new_comments": len(new_times),
         "private": repository.get("isPrivate") is True,
+        "latest": max(new_times).isoformat() if new_times else None,
     }
 
 
@@ -232,8 +239,8 @@ def _summary(notice: dict, ci: bool) -> str:
     parts = []
     if notice["new_comments"]:
         total, before = notice["comments"], notice["comments_told"]
-        if before:
-            more = total - before
+        more = total - before
+        if before and more > 0:
             parts.append(f"{more} more review comment{'' if more == 1 else 's'} ({total} in total)")
         else:
             parts.append(f"{total} new review comment{'' if total == 1 else 's'}")
@@ -246,7 +253,8 @@ def _feedback_notice(record) -> dict | None:
     """What a start record has to tell of its pull request feedback, or None when nothing is new.
 
     The record keeps in `pr_told` what was told for its head commit. Comments are new when
-    their count grows; failed CI is new once per head commit. `pr_telling` is a notice that a
+    their count grows or a comment is later than the latest told one: the query reads at most
+    100 comments, and a comment can be deleted. Failed CI is new once per head commit. `pr_telling` is a notice that a
     board tells now: another board does not tell it again.
     """
     if record.get("pr_state") != "open" or not record.get("pr_head"):
@@ -255,12 +263,14 @@ def _feedback_notice(record) -> dict | None:
     if not isinstance(told, dict) or told.get("head") != record["pr_head"]:
         told = {"head": record["pr_head"], "comments": 0, "ci_failed": False}
     comments = record.get("pr_new_comments") or 0
+    latest = record.get("pr_new_latest")
     ci_failed = record.get("pr_ci") == "failed"
-    new_comments = comments > told["comments"]
+    told_latest = told.get("latest")
+    new_comments = comments > told["comments"] or bool(latest and (not told_latest or latest > told_latest))
     new_ci = ci_failed and not told["ci_failed"]
     if not (new_comments or new_ci):
         return None
-    now_told = {"head": record["pr_head"], "comments": comments, "ci_failed": ci_failed}
+    now_told = {"head": record["pr_head"], "comments": comments, "ci_failed": ci_failed, "latest": latest}
     if record.get("pr_telling") == now_told:
         return None
     return {
@@ -313,16 +323,19 @@ def _tell_feedback(store, ref, record, notice, config_file) -> dict:
         changes["pr_ci_capped"] = True
     if not (notice["new_comments"] or (notice["new_ci"] and not capped)):
         return changes
-    setting = _prompt_setting(store, ref, record)
-    if setting == "off":
-        return changes
-    if setting == "private" and record.get("pr_private") is not True:
-        log(PUBLIC_NO_PROMPT_MESSAGE)
-        return changes
     if os.environ.get("HERDR_PANE_ID") == record.get("pane_id"):
         return changes
     try:
         if factory_running(ref) or not agent_live(record):
+            return changes
+        setting = _prompt_setting(store, ref, record)
+        if setting == "off":
+            return changes
+        if setting == "private" and record.get("pr_private") is not True:
+            # Once for each pull request: a busy public one would fill the log with it.
+            if not record.get("pr_public_noted"):
+                log(PUBLIC_NO_PROMPT_MESSAGE)
+                changes["pr_public_noted"] = True
             return changes
         match = PR_URL.match(url)
         text = PR_FEEDBACK_PROMPT.format(
@@ -390,6 +403,7 @@ def refresh_pr_states(now: float | None = None, store=None, config_file: Path | 
                 record["pr_ci"] = feedback["ci"]
                 record["pr_new_comments"] = feedback["new_comments"]
                 record["pr_private"] = feedback["private"]
+                record["pr_new_latest"] = feedback["latest"]
                 if feedback["ci"] == "passed":
                     record["pr_ci_fail_streak"] = 0
                     record["pr_ci_capped"] = False
@@ -409,6 +423,9 @@ def refresh_pr_states(now: float | None = None, store=None, config_file: Path | 
                 records = _read(path)
                 saved = records.get(key)
                 if isinstance(saved, dict) and saved.get("pr_url") == url:
+                    if saved.get("pr_head") != notice["told"]["head"]:
+                        # A push came during the notice: what was told of the new head stays.
+                        changes.pop("pr_told", None)
                     saved.update(changes)
                     if saved.get("pr_telling") == notice["told"]:
                         saved["pr_telling"] = None

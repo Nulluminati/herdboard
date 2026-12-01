@@ -187,7 +187,7 @@ While a board is open, herdboard reads your card's open pull request once a minu
 1. Read the conversation comments with `gh pr view <url> --comments`, the inline review comments with `gh api repos/<owner>/<repo>/pulls/<n>/comments`, and the checks with `gh pr checks <url>`.
 2. Decide for each comment whether you agree with it. Do not fix a comment blindly.
 3. Fix what you agree with, and fix failed checks that your change caused. Commit the fixes.
-4. Push them with `herdboard --json merge <id> --pr`. Run `merge --pr` only after this prompt.
+4. Push them with `herdboard --json merge <id> --pr`. Run `merge --pr` only after this prompt. If the pull request is no longer open, do not push: log that and stop.
 5. For each comment that you do not fix, reply on GitHub with `gh pr comment <url>`, or in its inline thread with `gh api repos/<owner>/<repo>/pulls/<n>/comments/<comment id>/replies -f body=...`, and give the reason. Log each decision with `herdboard --json log <id> "..."`.
 
 The Herdr sidebar shows the card next to your agent row, and it follows the card's column.

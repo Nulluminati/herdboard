@@ -518,7 +518,14 @@ class PullRequestFeedbackReadTests(unittest.TestCase):
         answer = feedback_answer(comments=[("ana", "2026-12-01T10:05:00Z"), ("bot[bot]", "2026-12-01T11:00:00Z")])
         self.assertEqual(
             merge.read_pr_feedback(answer),
-            {"state": "open", "head": "abc", "ci": None, "new_comments": 2, "private": True},
+            {
+                "state": "open",
+                "head": "abc",
+                "ci": None,
+                "new_comments": 2,
+                "private": True,
+                "latest": "2026-12-01T11:00:00+00:00",
+            },
         )
 
     def test_the_answer_says_whether_the_repository_is_public(self):
@@ -548,6 +555,14 @@ class PullRequestFeedbackReadTests(unittest.TestCase):
         self.assertEqual(merge.read_pr_feedback(feedback_answer(ci="ERROR"))["ci"], "failed")
         self.assertEqual(merge.read_pr_feedback(feedback_answer(ci="SUCCESS"))["ci"], "passed")
         self.assertEqual(merge.read_pr_feedback(feedback_answer(ci="PENDING"))["ci"], "pending")
+
+    def test_the_answer_names_the_time_of_the_latest_new_comment(self):
+        answer = feedback_answer(
+            comments=[("ana", "2026-12-01T10:05:00Z"), ("me", "2026-12-01T11:00:00Z")],
+            reviews=[review("bo", "CHANGES_REQUESTED", "", [("bo", "2026-12-01T10:07:00Z")])],
+        )
+        self.assertEqual(merge.read_pr_feedback(answer)["latest"], "2026-12-01T10:07:00+00:00")
+        self.assertIsNone(merge.read_pr_feedback(feedback_answer())["latest"])
 
     def test_an_answer_without_a_pull_request_is_an_error(self):
         with self.assertRaises((KeyError, TypeError, ValueError)):
@@ -604,13 +619,14 @@ class PullRequestFeedbackTests(OpenPullRequestTestCase):
             "Decide for each comment whether you agree with it. Do not fix a comment blindly. "
             "Fix what you agree with, and fix failed checks that your change caused. "
             f'While you work, keep the card in In progress: `{command} --json move {self.card.ref} "In progress"`. '
-            f"Commit the fixes. Push them to the open pull request with `{command} --json merge {self.card.ref} --pr`, "
-            "then move the card back to Review. "
+            "Commit the fixes. If the pull request is no longer open, do not push: log that and stop. "
+            f"Else push the fixes to the open pull request with `{command} --json merge {self.card.ref} --pr`, "
+            f"then move the card back to Review: `{command} --json move {self.card.ref} Review`. "
             f"For each comment that you do not fix, reply on GitHub with `gh pr comment {url}`, "
             "or in its inline thread with "
             "`gh api repos/acme/api/pulls/7/comments/<comment id>/replies -f body=...`, "
             "and give the reason. "
-            f'Log each decision with `{command} log {self.card.ref} "..."`.',
+            f'Log each decision with `{command} --json log {self.card.ref} "..."`.',
         )
 
     def test_a_new_comment_by_another_user_is_logged_notified_and_prompted(self):
@@ -637,6 +653,22 @@ class PullRequestFeedbackTests(OpenPullRequestTestCase):
         self.poll()
         self.assertEqual(self.prompts()[1:], [self.prompt("1 more review comment (2 in total)")])
         self.assertEqual(self.feedback_log()[1], f"PR feedback: 1 more review comment (2 in total): {self.gh.url}")
+
+    def test_a_new_comment_after_a_deleted_one_is_told(self):
+        self.gh.comments = [("ana", "2026-12-01T10:05:00Z")]
+        self.poll()
+        self.gh.comments = [("bo", "2026-12-01T10:09:00Z")]
+        self.poll()
+        self.assertEqual(self.prompts()[1:], [self.prompt("1 new review comment")])
+
+    def test_a_new_comment_is_told_when_the_query_window_is_full(self):
+        self.gh.comments = [("ana", f"2026-12-01T10:{m:02d}:00Z") for m in range(1, 51)]
+        self.poll()
+        # The window of the query keeps its size: the oldest comment drops out of it.
+        self.gh.comments = self.gh.comments[1:] + [("bo", "2026-12-01T11:00:00Z")]
+        self.poll()
+        self.assertEqual(len(self.prompts()), 2)
+        self.assertEqual(self.feedback_log()[1], f"PR feedback: 50 new review comments: {self.gh.url}")
 
     def test_failed_ci_is_told_once_per_head(self):
         self.gh.ci = "FAILURE"
@@ -706,6 +738,25 @@ class PullRequestFeedbackTests(OpenPullRequestTestCase):
         record = self.records()[self.card.ref]
         self.assertEqual((record["pr_told"]["comments"], record["pr_telling"]), (1, None))
 
+    def test_a_push_during_a_notice_keeps_what_the_second_board_told(self):
+        self.gh.comments = [("ana", "2026-12-01T10:05:00Z")]
+        prompt = self.fake.__class__.__call__
+        pushed = []
+
+        def push_and_second_board(fake, argv, timeout=120):
+            if argv[1:3] == ["agent", "prompt"] and not pushed:
+                pushed.append(True)
+                self.push("b" * 40)
+                self.gh.comments = [("bo", "2026-12-01T12:05:00Z")]
+                self.poll()
+            return prompt(fake, argv, timeout)
+
+        with patch.object(self.fake.__class__, "__call__", push_and_second_board):
+            self.poll()
+        self.assertEqual(self.records()[self.card.ref]["pr_told"]["head"], "b" * 40)
+        self.poll()
+        self.assertEqual(len(self.prompts()), 2)
+
     def test_a_failed_factory_check_does_not_reach_the_board(self):
         self.gh.comments = [("ana", "2026-12-01T10:05:00Z")]
 
@@ -731,6 +782,23 @@ class PullRequestFeedbackTests(OpenPullRequestTestCase):
         self.assertEqual(len(self.notifications()), 1)
         self.assertEqual(self.prompts(), [])
         self.assertIn(merge.PUBLIC_NO_PROMPT_MESSAGE, self.log())
+
+    def test_the_public_repository_message_is_logged_once(self):
+        self.gh.private = False
+        self.gh.comments = [("stranger", "2026-12-01T10:05:00Z")]
+        self.poll()
+        self.gh.comments.append(("other", "2026-12-01T10:09:00Z"))
+        self.poll()
+        self.assertEqual(len(self.feedback_log()), 2)
+        self.assertEqual(self.log().count(merge.PUBLIC_NO_PROMPT_MESSAGE), 1)
+
+    def test_no_public_repository_message_without_a_live_agent(self):
+        self.fake.agent = False
+        self.gh.private = False
+        self.gh.comments = [("stranger", "2026-12-01T10:05:00Z")]
+        self.poll()
+        self.assertEqual(len(self.feedback_log()), 1)
+        self.assertNotIn(merge.PUBLIC_NO_PROMPT_MESSAGE, self.log())
 
     def test_all_prompts_the_agent_on_a_public_repository(self):
         self.config.pr_feedback_prompt = "all"
