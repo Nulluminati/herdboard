@@ -619,7 +619,8 @@ class PullRequestFeedbackTests(OpenPullRequestTestCase):
             "Decide for each comment whether you agree with it. Do not fix a comment blindly. "
             "Fix what you agree with, and fix failed checks that your change caused. "
             f'While you work, keep the card in In progress: `{command} --json move {self.card.ref} "In progress"`. '
-            "Commit the fixes. If the pull request is no longer open, do not push: log that and stop. "
+            f"Commit the fixes. Check the state with `gh pr view {url} --json state`. "
+            "If the pull request is no longer open, do not push: log that and stop. "
             f"Else push the fixes to the open pull request with `{command} --json merge {self.card.ref} --pr`, "
             f"then move the card back to Review: `{command} --json move {self.card.ref} Review`. "
             f"For each comment that you do not fix, reply on GitHub with `gh pr comment {url}`, "
@@ -659,7 +660,7 @@ class PullRequestFeedbackTests(OpenPullRequestTestCase):
         self.poll()
         self.gh.comments = [("bo", "2026-12-01T10:09:00Z")]
         self.poll()
-        self.assertEqual(self.prompts()[1:], [self.prompt("1 new review comment")])
+        self.assertEqual(self.prompts()[1:], [self.prompt("new review comments since the last notice (1 in total)")])
 
     def test_a_new_comment_is_told_when_the_query_window_is_full(self):
         self.gh.comments = [("ana", f"2026-12-01T10:{m:02d}:00Z") for m in range(1, 51)]
@@ -668,7 +669,27 @@ class PullRequestFeedbackTests(OpenPullRequestTestCase):
         self.gh.comments = self.gh.comments[1:] + [("bo", "2026-12-01T11:00:00Z")]
         self.poll()
         self.assertEqual(len(self.prompts()), 2)
-        self.assertEqual(self.feedback_log()[1], f"PR feedback: 50 new review comments: {self.gh.url}")
+        self.assertEqual(
+            self.feedback_log()[1],
+            f"PR feedback: new review comments since the last notice (50 in total): {self.gh.url}",
+        )
+
+    def test_a_new_pull_request_of_the_card_starts_its_feedback_again(self):
+        self.gh.private = False
+        self.gh.ci = "FAILURE"
+        self.gh.comments = [("ana", "2026-12-01T10:05:00Z")]
+        self.poll()
+        path = start.state_dir() / "starts.json"
+        records = json.loads(path.read_text())
+        records[self.card.ref]["pr_ci_fail_streak"] = 3
+        records[self.card.ref]["pr_ci_capped"] = True
+        records[self.card.ref]["pr_url"] = "https://github.com/acme/api/pull/8"
+        path.write_text(json.dumps(records))
+        self.poll()
+        record = self.records()[self.card.ref]
+        self.assertEqual((record["pr_ci_fail_streak"], record["pr_ci_capped"]), (0, False))
+        self.assertEqual(len(self.feedback_log()), 2)
+        self.assertEqual(self.log().count(merge.PUBLIC_NO_PROMPT_MESSAGE), 2)
 
     def test_failed_ci_is_told_once_per_head(self):
         self.gh.ci = "FAILURE"
@@ -821,6 +842,19 @@ class PullRequestFeedbackTests(OpenPullRequestTestCase):
         self.gh.comments = [("ana", "2026-12-01T10:05:00Z")]
         self.poll()
         self.assertEqual(len(self.prompts()), 1)
+
+    def test_a_linear_card_uses_the_setting_of_the_board_of_its_repository(self):
+        self.set_board_setting('pr_feedback_prompt = "off"')
+        repository = self.store.board_meta(self.board).repo
+        self.assertEqual(merge._prompt_setting(self.store, "ENG-1", {"repository": repository}), "off")
+        self.assertEqual(merge._prompt_setting(self.store, "ENG-1", {"repository": "other"}), "private")
+
+    def test_off_does_not_ask_herdr_about_the_agent(self):
+        self.config.pr_feedback_prompt = "off"
+        self.gh.comments = [("ana", "2026-12-01T10:05:00Z")]
+        with patch.object(merge, "agent_live", side_effect=AssertionError("agent_live called")):
+            self.poll()
+        self.assertEqual(len(self.feedback_log()), 1)
 
     def test_without_a_store_the_default_applies(self):
         self.gh.private = False

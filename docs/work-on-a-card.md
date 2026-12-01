@@ -232,7 +232,7 @@ A push of a new commit resets the count. The count stays until that push, also a
 
 When the count grows, a comment is newer than the last one told, or CI fails on a head commit that herdboard has not told about, herdboard:
 
-1. Logs `PR feedback: 2 new review comments, CI failed: <url>`. A later comment on the same head commit logs `PR feedback: 1 more review comment (3 in total): <url>`.
+1. Logs `PR feedback: 2 new review comments, CI failed: <url>`. A later comment on the same head commit logs `PR feedback: 1 more review comment (3 in total): <url>`. When the count does not grow (the query reads at most 100 comments, or a comment was deleted), it logs `PR feedback: new review comments since the last notice (3 in total): <url>`.
 2. Shows a Herdr notification.
 3. Prompts the card's live work agent, and logs `Told agent <name>: PR feedback.`
 
@@ -243,6 +243,8 @@ Each board claims a notice in the start record before it tells it, so two open b
 On a public repository, herdboard sends no prompt by default, because any GitHub user can comment there. It logs `No PR feedback prompt to the agent: the repository is public. ...` once for the pull request instead, when the agent runs. The `pr_feedback_prompt` setting in the config or in the board's `board.toml` changes this: `all` also prompts on public repositories, and `off` never prompts. See [configuration](configuration.md).
 
 herdboard also sends no prompt when the agent does not run, when a factory run of the card is active, or when the board runs in the agent's own pane. The marks, the log entry and the notification still happen. herdboard does not keep the prompt for a later agent, and it does not move the card.
+
+A new pull request of the card starts over: herdboard forgets what it told, the CI count and the public-repository note of the last one.
 
 After CI fails on 3 pushes in a row that the agent was told about, herdboard logs `PR feedback: CI failed on 3 pushes in a row; no more CI prompts to the agent.` and stops the CI prompts. New comments still prompt the agent, and those prompts do not name the failed CI. A head commit whose CI passes resets the count.
 

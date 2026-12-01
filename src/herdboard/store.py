@@ -457,9 +457,10 @@ class Store:
         except FormatError as error:
             return BoardMeta(None, [], str(error))
         merge = file.merge
-        if merge not in (None, *MERGE_MODES):
-            return BoardMeta(file.repo, [], f"{path}: merge must be local or pr")
         prompt = file.pr_feedback_prompt
+        if merge not in (None, *MERGE_MODES):
+            good_prompt = prompt if prompt in PR_FEEDBACK_PROMPTS else None
+            return BoardMeta(file.repo, [], f"{path}: merge must be local or pr", pr_feedback_prompt=good_prompt)
         if prompt not in (None, *PR_FEEDBACK_PROMPTS):
             return BoardMeta(file.repo, [], f"{path}: pr_feedback_prompt must be private, all or off", merge=merge)
         try:

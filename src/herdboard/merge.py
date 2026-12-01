@@ -148,7 +148,8 @@ PR_FEEDBACK_PROMPT = (
     "Decide for each comment whether you agree with it. Do not fix a comment blindly. "
     "Fix what you agree with, and fix failed checks that your change caused. "
     'While you work, keep the card in In progress: `{command} --json move {ref} "In progress"`. '
-    "Commit the fixes. If the pull request is no longer open, do not push: log that and stop. "
+    "Commit the fixes. Check the state with `gh pr view {url} --json state`. "
+    "If the pull request is no longer open, do not push: log that and stop. "
     "Else push the fixes to the open pull request with `{command} --json merge {ref} --pr`, "
     "then move the card back to Review: `{command} --json move {ref} Review`. "
     "For each comment that you do not fix, reply on GitHub with `gh pr comment {url}`, "
@@ -242,6 +243,10 @@ def _summary(notice: dict, ci: bool) -> str:
         more = total - before
         if before and more > 0:
             parts.append(f"{more} more review comment{'' if more == 1 else 's'} ({total} in total)")
+        elif before:
+            # A later comment with no growth of the count: the query window is full, or a
+            # comment was deleted. The number of new ones is not known.
+            parts.append(f"new review comments since the last notice ({total} in total)")
         else:
             parts.append(f"{total} new review comment{'' if total == 1 else 's'}")
     if ci:
@@ -323,13 +328,11 @@ def _tell_feedback(store, ref, record, notice, config_file) -> dict:
         changes["pr_ci_capped"] = True
     if not (notice["new_comments"] or (notice["new_ci"] and not capped)):
         return changes
-    if os.environ.get("HERDR_PANE_ID") == record.get("pane_id"):
+    setting = _prompt_setting(store, ref, record)
+    if setting == "off" or os.environ.get("HERDR_PANE_ID") == record.get("pane_id"):
         return changes
     try:
         if factory_running(ref) or not agent_live(record):
-            return changes
-        setting = _prompt_setting(store, ref, record)
-        if setting == "off":
             return changes
         if setting == "private" and record.get("pr_private") is not True:
             # Once for each pull request: a busy public one would fill the log with it.
@@ -393,6 +396,16 @@ def refresh_pr_states(now: float | None = None, store=None, config_file: Path | 
                 if not (isinstance(record, dict) and record.get("pr_url") == url):
                     continue
                 record["pr_checked"] = now
+                if record.get("pr_feedback_url") != url:
+                    # A new pull request of the card: what was told of the last one is over.
+                    record.update(
+                        pr_feedback_url=url,
+                        pr_told=None,
+                        pr_telling=None,
+                        pr_ci_fail_streak=0,
+                        pr_ci_capped=False,
+                        pr_public_noted=False,
+                    )
                 if feedback is None:
                     # A failed read keeps what the board knew.
                     continue
