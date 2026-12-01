@@ -61,6 +61,14 @@ def plain(lines):
 
 
 class DetailsLinesTests(unittest.TestCase):
+    def test_the_start_line_shows_failed_ci_and_new_comments(self):
+        record = {**RECORD, "pr_ci": "failed", "pr_new_comments": 1}
+        data = {"ref": "t123", "card": card(), "record": record, "attachments": [], "log": []}
+        lines = plain(details.details_lines(data, 120, 20))
+        self.assertEqual(
+            lines[1], "claude opus (high) · t123-fix-login-timeout → main · PR #12 open · CI failed · 1 new comment"
+        )
+
     def test_a_started_card_with_everything(self):
         data = {
             "ref": "t123",

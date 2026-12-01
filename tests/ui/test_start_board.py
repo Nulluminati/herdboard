@@ -1046,7 +1046,7 @@ class StartBoardTests(PilotTestCase):
         )
         app = self.app()
 
-        def merged():
+        def merged(**options):
             records = start._read(start.state_dir() / "starts.json")
             records[self.card.ref]["pr_state"] = "merged"
             start._write(start.state_dir() / "starts.json", records)
@@ -1062,6 +1062,38 @@ class StartBoardTests(PilotTestCase):
                 await app.check_files()
                 await pilot.pause()
                 self.assertTrue(any("worktree still exists" in w.plain for w in app.query(".card")))
+
+    async def test_the_card_shows_failed_ci_and_new_comments(self):
+        from herdboard import merge, start
+
+        path = self.path.parent / "worktree"
+        path.mkdir()
+        record = {
+            "worktree_path": str(path),
+            "pr_url": "https://github.com/acme/api/pull/7",
+            "pr_state": "open",
+            "pr_ci": "failed",
+            "pr_new_comments": 2,
+        }
+        start._write(start.state_dir() / "starts.json", {self.card.ref: record})
+        app = self.app()
+        polls = []
+
+        def fixed(**options):
+            polls.append(options)
+            records = start._read(start.state_dir() / "starts.json")
+            records[self.card.ref].update(pr_ci="passed", pr_new_comments=0)
+            start._write(start.state_dir() / "starts.json", records)
+
+        with patch.object(merge, "refresh_pr_states", side_effect=fixed):
+            async with app.run_test() as pilot:
+                await pilot.pause()
+                plain = [w.plain for w in app.query(".card")]
+                self.assertTrue(any("CI failed" in text and "2 new comments" in text for text in plain), plain)
+                await app.check_files()
+                self.assertIs(polls[0]["store"], app.store)
+                plain = [w.plain for w in app.query(".card")]
+                self.assertFalse(any("CI failed" in text or "new comment" in text for text in plain), plain)
 
     async def test_real_starter_runs_in_thread_for_inbox_view(self):
         await self._real_starter("inbox")

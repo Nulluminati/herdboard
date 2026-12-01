@@ -276,7 +276,9 @@ def brief_text(
             "herdboard does that."
             if may_merge_prs
             else "- Do not push, merge, rebase onto another branch, or remove the worktree. herdboard does that."
-        ),
+        )
+        + f" One exception: after herdboard prompts you with new feedback on the card's open pull request, "
+        f"push your fixes with `{command} merge {ref} --pr`.",
         "- Do not move the card to Done. The user does that after the review.",
         "",
     ]

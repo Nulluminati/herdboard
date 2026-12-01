@@ -222,6 +222,24 @@ When the branch already has an open pull request, `merge --pr` only pushes the n
 
 A failure logs `PR not opened: <reason>` and shows a notification.
 
+### PR feedback
+
+While a board is open, it reads each started card's open pull request at most once a minute, with one `gh api graphql` call. The start record keeps the head commit, the CI result (`pr_ci`) and the number of new review comments (`pr_new_comments`).
+
+A new review comment is a conversation comment, an inline review comment, or a submitted review that requests changes or has a body. It counts only when it is newer than the head commit and its author is not the `gh` user. The card's agent uses the same `gh` user, so its own replies do not count. Bot comments count. A push makes a new head commit and resets the count.
+
+When the count grows, or CI fails on a head commit that herdboard has not told about, herdboard:
+
+1. Logs `PR feedback: 2 new review comments, CI failed: <url>`.
+2. Shows a Herdr notification.
+3. Prompts the card's live work agent, and logs `Told agent <name>: PR feedback.`
+
+The prompt names the pull request and the counts, but no text from GitHub. It tells the agent to read the comments and checks with `gh`, judge each comment, fix what it agrees with, push with `merge <id> --pr`, and reply on GitHub with its reason for each comment it does not fix.
+
+herdboard sends no prompt when the agent does not run, when a factory run of the card is active, or when the board runs in the agent's own pane. The marks, the log entry and the notification still happen. herdboard does not keep the prompt for a later agent, and it does not move the card.
+
+After CI fails on 3 pushes in a row that the agent was told about, herdboard logs `PR feedback: CI failed on 3 pushes in a row; no more CI prompts to the agent.` and stops the CI prompts. New comments still prompt the agent. A head commit whose CI passes resets the count.
+
 ## pr-sync
 
 `herdboard pr-sync <id>` sends a started card's written description to its open pull request. It runs `merge.push_branch`, then replaces the GitHub title and description with the card's `pr.md`. The card's agent may run it for its own card, so the user can ask the agent for text changes after `m` opened the draft. The agent edits `pr.md` and runs `pr-sync`.

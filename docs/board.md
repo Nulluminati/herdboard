@@ -151,6 +151,8 @@ The markers below the card are:
 | `≡` (top-right corner) | The card has attachments. Open the card detail to see them. With `icon_style = "nerd"`, a paperclip icon alone |
 | `PR: writing` | An agent writes the pull request description. The writer's Herdr state follows, such as `PR: writing ◐` |
 | `PR open`, `PR merged`, `PR closed` | The state of the card's pull request. The board reads it at most once a minute |
+| `CI failed` (red) | The checks of the open pull request's head commit failed |
+| `2 new comments` (yellow) | Review comments by others on the open pull request since its head commit. A push resets the count. See [PR feedback](work-on-a-card.md#pr-feedback) |
 | `worktree removed` | The card's worktree folder is gone |
 | `worktree still exists` | The card is in Done, but its worktree is still there. Run `finish` |
 | `+12 −3` | The lines that the card's worktree adds (green) and removes (red) since its branch left the base: the branch commits, the uncommitted edits and the untracked text files. The card detail also shows the number of changed files |

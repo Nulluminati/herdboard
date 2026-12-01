@@ -99,6 +99,10 @@ class CardView:
     # Board-only start status: a worktree still there after Done, and the pull request state.
     worktree_left: bool = False
     pr_state: str | None = None
+    # Board-only: the CI result ("failed", "passed", "pending") of the open pull request's head commit,
+    # and the count of review comments by others since that commit.
+    pr_ci: str | None = None
+    pr_new_comments: int = 0
     # Board-only: the URL of the card's pull request, from its start record.
     pr_url: str | None = None
     # Board-only: the kind of agent that `start` started for the card, while its worktree exists.

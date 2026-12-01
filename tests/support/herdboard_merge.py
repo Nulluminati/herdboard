@@ -87,13 +87,27 @@ class MergeTestCase(ReviewTestCase):
 
 
 class FakeGh:
-    """`gh` for pull requests: list, create, edit and view, with the URL of one pull request."""
+    """`gh` for pull requests: list, create, edit and view, with the URL of one pull request.
+
+    `api graphql` answers the board's poll of the pull request: its state, head commit, CI
+    rollup, conversation comments and reviews, and the viewer's login.
+    """
 
     def __init__(self):
         self.calls = []
         self.existing = []
         self.state = "OPEN"
         self.missing = False
+        # A non-zero exit code for `api graphql`.
+        self.graphql_fails = False
+        self.viewer = "me"
+        self.head = "a" * 40
+        self.committed = "2026-12-01T10:00:00Z"
+        self.ci = None
+        # (login, createdAt) for each conversation comment.
+        self.comments = []
+        # {"author", "state", "submittedAt", "body", "comments": [(login, createdAt)]} for each review.
+        self.reviews = []
         self.url = "https://github.com/acme/api/pull/7"
         self.title = "fix: keep sessions for 30 minutes"
         self.body = "## Why\nSessions ended too soon.\n"
@@ -112,6 +126,10 @@ class FakeGh:
             out = self.url + "\n"
         elif args[:2] == ("pr", "edit"):
             out = self.url + "\n"
+        elif args[:2] == ("api", "graphql"):
+            if self.graphql_fails:
+                return subprocess.CompletedProcess(["gh", *args], 1, "", "HTTP 502")
+            out = json.dumps(self.graphql())
         elif args[:2] == ("pr", "view"):
             fields = args[args.index("--json") + 1].split(",") if "--json" in args else []
             if "title" in fields or "body" in fields:
@@ -121,6 +139,30 @@ class FakeGh:
         else:
             raise AssertionError(args)
         return subprocess.CompletedProcess(["gh", *args], 0, out, "")
+
+    def graphql(self):
+        def comment(login, created):
+            return {"author": {"login": login}, "createdAt": created}
+
+        rollup = {"state": self.ci} if self.ci else None
+        reviews = [
+            {
+                "author": {"login": review["author"]},
+                "state": review["state"],
+                "submittedAt": review["submittedAt"],
+                "body": review.get("body", ""),
+                "comments": {"nodes": [comment(*c) for c in review.get("comments", [])]},
+            }
+            for review in self.reviews
+        ]
+        pull = {
+            "state": self.state,
+            "headRefOid": self.head,
+            "commits": {"nodes": [{"commit": {"committedDate": self.committed, "statusCheckRollup": rollup}}]},
+            "comments": {"nodes": [comment(*c) for c in self.comments]},
+            "reviews": {"nodes": reviews},
+        }
+        return {"data": {"viewer": {"login": self.viewer}, "repository": {"pullRequest": pull}}}
 
 
 class PullRequestTestCase(MergeTestCase):

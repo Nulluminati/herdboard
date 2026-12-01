@@ -825,8 +825,8 @@ def validate_branch(branch):
 
 def mark_removed(cards):
     """Set the board-only start status of cards: a removed or existing worktree and its agent, a worktree left
-    after Done, the PR state and URL, a running agent review, a pull request description that an agent writes,
-    and the last agent review."""
+    after Done, the PR state, URL, CI and new comments, a running agent review, a pull request description that an
+    agent writes, and the last agent review."""
     records = _read(state_dir() / "starts.json")
     for card in cards:
         record = records.get(card.ref)
@@ -841,10 +841,18 @@ def mark_removed(cards):
         card.worktree_left = bool(path and card.checked and Path(path).exists())
         card.pr_state = record.get("pr_state") if record.get("pr_url") else None
         card.pr_url = record.get("pr_url") or None
+        pr_open = card.pr_state == "open"
+        card.pr_ci = record.get("pr_ci") if pr_open else None
+        card.pr_new_comments = (record.get("pr_new_comments") or 0) if pr_open else 0
         review = record.get("agent_review")
         card.agent_review = review.get("kind") if isinstance(review, dict) else None
         card.pr_writing = isinstance(record.get("pr_write"), dict)
         card.reviewed = _reviewed(record) if card.worktree else None
+
+
+def new_comments_label(count: int) -> str:
+    """The mark for review comments on the open pull request since its head commit."""
+    return f"{count} new comment{'' if count == 1 else 's'}"
 
 
 def _reviewed(record) -> str | None:

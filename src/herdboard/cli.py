@@ -542,6 +542,8 @@ def _card_dict(card: CardView) -> dict:
         data["worktree_removed"],
         data["worktree_left"],
         data["pr_state"],
+        data["pr_ci"],
+        data["pr_new_comments"],
         data["parent_title"],
         data["sub_cards"],
         data["agent_review"],
