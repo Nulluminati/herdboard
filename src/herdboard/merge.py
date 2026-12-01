@@ -139,10 +139,14 @@ PR_FEEDBACK_PROMPT = (
     "the inline review comments with `gh api repos/{owner}/{repo}/pulls/{number}/comments`, "
     "and the checks with `gh pr checks {url}`. "
     "Decide for each comment whether you agree with it. Do not fix a comment blindly. "
-    "Fix what you agree with, and fix failed checks that your change caused. Commit the fixes. "
-    "Push them to the open pull request with `{command} merge {ref} --pr`. "
-    "For each comment that you do not fix, reply on GitHub with `gh pr comment {url}` "
-    "or a reply in its inline thread, and give the reason. "
+    "Fix what you agree with, and fix failed checks that your change caused. "
+    'While you work, keep the card in In progress: `{command} --json move {ref} "In progress"`. '
+    "Commit the fixes. Push them to the open pull request with `{command} --json merge {ref} --pr`, "
+    "then move the card back to Review. "
+    "For each comment that you do not fix, reply on GitHub with `gh pr comment {url}`, "
+    "or in its inline thread with "
+    "`gh api repos/{owner}/{repo}/pulls/{number}/comments/<comment id>/replies -f body=...`, "
+    "and give the reason. "
     'Log each decision with `{command} log {ref} "..."`.'
 )
 
@@ -173,7 +177,10 @@ def read_pr_feedback(answer: dict) -> dict:
 
     items = list(pull["comments"]["nodes"])
     for review in pull["reviews"]["nodes"]:
-        if review.get("state") != "PENDING" and (review.get("state") == "CHANGES_REQUESTED" or review.get("body")):
+        if review.get("state") == "PENDING":
+            # A draft review and its inline comments are not on GitHub for others yet.
+            continue
+        if review.get("state") == "CHANGES_REQUESTED" or review.get("body"):
             items.append(review)
         items += review["comments"]["nodes"]
     return {
@@ -210,11 +217,17 @@ def _read_pr(record) -> dict | None:
         return None
 
 
-def _summary(comments: int, ci_failed: bool) -> str:
+def _summary(notice: dict, ci: bool) -> str:
+    """What is new: the review comments since the last notice, and failed CI when `ci` is True."""
     parts = []
-    if comments:
-        parts.append(f"{comments} new review comment{'' if comments == 1 else 's'}")
-    if ci_failed:
+    if notice["new_comments"]:
+        total, before = notice["comments"], notice["comments_told"]
+        if before:
+            more = total - before
+            parts.append(f"{more} more review comment{'' if more == 1 else 's'} ({total} in total)")
+        else:
+            parts.append(f"{total} new review comment{'' if total == 1 else 's'}")
+    if ci:
         parts.append("CI failed")
     return ", ".join(parts)
 
@@ -223,7 +236,8 @@ def _feedback_notice(record) -> dict | None:
     """What a start record has to tell of its pull request feedback, or None when nothing is new.
 
     The record keeps in `pr_told` what was told for its head commit. Comments are new when
-    their count grows; failed CI is new once per head commit.
+    their count grows; failed CI is new once per head commit. `pr_telling` is a notice that a
+    board tells now: another board does not tell it again.
     """
     if record.get("pr_state") != "open" or not record.get("pr_head"):
         return None
@@ -236,11 +250,15 @@ def _feedback_notice(record) -> dict | None:
     new_ci = ci_failed and not told["ci_failed"]
     if not (new_comments or new_ci):
         return None
+    now_told = {"head": record["pr_head"], "comments": comments, "ci_failed": ci_failed}
+    if record.get("pr_telling") == now_told:
+        return None
     return {
         "new_comments": new_comments,
         "new_ci": new_ci,
-        "summary": _summary(comments, ci_failed),
-        "told": {"head": record["pr_head"], "comments": comments, "ci_failed": ci_failed},
+        "comments": comments,
+        "comments_told": told["comments"],
+        "told": now_told,
     }
 
 
@@ -262,23 +280,25 @@ def _tell_feedback(store, ref, record, notice, config_file) -> dict:
         except HerdboardError:
             pass
 
-    log(f"PR feedback: {notice['summary']}: {url}")
-    notify("herdboard: PR feedback", f"{ref}: {notice['summary']}")
+    summary = _summary(notice, notice["new_ci"])
+    log(f"PR feedback: {summary}: {url}")
+    notify("herdboard: PR feedback", f"{ref}: {summary}")
     if capped and not record.get("pr_ci_capped"):
         log(CI_PROMPT_LIMIT_MESSAGE)
         changes["pr_ci_capped"] = True
     if not (notice["new_comments"] or (notice["new_ci"] and not capped)):
         return changes
-    if os.environ.get("HERDR_PANE_ID") == record.get("pane_id") or factory_running(ref):
+    if os.environ.get("HERDR_PANE_ID") == record.get("pane_id"):
         return changes
     try:
-        if not agent_live(record):
+        if factory_running(ref) or not agent_live(record):
             return changes
         match = PR_URL.match(url)
         text = PR_FEEDBACK_PROMPT.format(
             ref=ref,
             url=url,
-            summary=notice["summary"],
+            # Failed CI after the cap is in the log, not in the prompt.
+            summary=_summary(notice, notice["new_ci"] and not capped),
             owner=match["owner"],
             repo=match["repo"],
             number=match["number"],
@@ -343,6 +363,8 @@ def refresh_pr_states(now: float | None = None, store=None, config_file: Path | 
                     record["pr_ci_capped"] = False
                 notice = _feedback_notice(record)
                 if notice is not None:
+                    # Claimed under the lock, so a second board does not tell the same notice.
+                    record["pr_telling"] = notice["told"]
                     notices[key] = (url, dict(record), notice)
             _write(path, records)
     except HerdboardError:
@@ -356,6 +378,8 @@ def refresh_pr_states(now: float | None = None, store=None, config_file: Path | 
                 saved = records.get(key)
                 if isinstance(saved, dict) and saved.get("pr_url") == url:
                     saved.update(changes)
+                    if saved.get("pr_telling") == notice["told"]:
+                        saved["pr_telling"] = None
                     _write(path, records)
         except HerdboardError:
             continue

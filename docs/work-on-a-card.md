@@ -226,19 +226,23 @@ A failure logs `PR not opened: <reason>` and shows a notification.
 
 While a board is open, it reads each started card's open pull request at most once a minute, with one `gh api graphql` call. The start record keeps the head commit, the CI result (`pr_ci`) and the number of new review comments (`pr_new_comments`).
 
-A new review comment is a conversation comment, an inline review comment, or a submitted review that requests changes or has a body. It counts only when it is newer than the head commit and its author is not the `gh` user. The card's agent uses the same `gh` user, so its own replies do not count. Bot comments count. A push makes a new head commit and resets the count.
+A new review comment is a conversation comment, an inline review comment, or a submitted review that requests changes or has a body. It counts only when it is newer than the commit time of the head commit, and its author is not the `gh` user. The card's agent uses the same `gh` user, so its own replies do not count. Your own review comments also do not count and do not prompt the agent: tell the agent yourself. Bot comments count. Draft (pending) reviews do not count.
+
+A push of a new commit resets the count. The count stays until that push, also after the agent replies to every comment and fixes none. A commit made before a comment and pushed after it keeps that comment new, and herdboard tells the agent about it again.
 
 When the count grows, or CI fails on a head commit that herdboard has not told about, herdboard:
 
-1. Logs `PR feedback: 2 new review comments, CI failed: <url>`.
+1. Logs `PR feedback: 2 new review comments, CI failed: <url>`. A later comment on the same head commit logs `PR feedback: 1 more review comment (3 in total): <url>`.
 2. Shows a Herdr notification.
 3. Prompts the card's live work agent, and logs `Told agent <name>: PR feedback.`
 
-The prompt names the pull request and the counts, but no text from GitHub. It tells the agent to read the comments and checks with `gh`, judge each comment, fix what it agrees with, push with `merge <id> --pr`, and reply on GitHub with its reason for each comment it does not fix.
+The prompt names the pull request and what is new, but no text from GitHub. It tells the agent to read the comments and checks with `gh`, judge each comment, keep the card in In progress while it works, fix what it agrees with, push with `merge <id> --pr`, move the card back to Review, and reply on GitHub with its reason for each comment it does not fix.
+
+Each board claims a notice in the start record before it tells it, so two open boards tell the same feedback once. A failed prompt still counts as told: herdboard does not keep a prompt for later.
 
 herdboard sends no prompt when the agent does not run, when a factory run of the card is active, or when the board runs in the agent's own pane. The marks, the log entry and the notification still happen. herdboard does not keep the prompt for a later agent, and it does not move the card.
 
-After CI fails on 3 pushes in a row that the agent was told about, herdboard logs `PR feedback: CI failed on 3 pushes in a row; no more CI prompts to the agent.` and stops the CI prompts. New comments still prompt the agent. A head commit whose CI passes resets the count.
+After CI fails on 3 pushes in a row that the agent was told about, herdboard logs `PR feedback: CI failed on 3 pushes in a row; no more CI prompts to the agent.` and stops the CI prompts. New comments still prompt the agent, and those prompts do not name the failed CI. A head commit whose CI passes resets the count.
 
 ## pr-sync
 

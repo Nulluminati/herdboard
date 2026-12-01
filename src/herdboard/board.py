@@ -167,6 +167,7 @@ ICONS = {
     "pr": "\uf407",
     "sub_cards": "\uf0ae",
     "comments": "\uf27b",
+    "ci/failed": PR_STATES["ci:failed"][0],
     "phase/planning": "\uf040",
     "phase/planned": "\uf0f6",
     "phase/reviewing": "\uf002",
@@ -808,9 +809,9 @@ def card_face(
     if card.pr_state:
         add(Text(icon_label("pr", f"PR {card.pr_state}", icon_style), style=PR_STYLES.get(card.pr_state, "dim")))
         if card.pr_ci == "failed":
-            add(Text("CI failed", style="bold red"))
+            add(Text(icon_label("ci/failed", "CI failed", icon_style), style="bold red"))
         if card.pr_new_comments:
-            add(Text(new_comments_label(card.pr_new_comments), style="bold yellow"))
+            add(Text(icon_label("comments", new_comments_label(card.pr_new_comments), icon_style), style="bold yellow"))
     if card.worktree_left:
         add(Text(icon_label("branch", "worktree still exists", icon_style), style="bold yellow"))
     if card.changes is not None:

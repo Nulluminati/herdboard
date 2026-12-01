@@ -171,7 +171,7 @@ class BriefTests(unittest.TestCase):
                     f'herdboard --json move {card.ref} "In progress"',
                     "Do not push, merge, rebase onto another branch, or remove the worktree",
                     "One exception: after herdboard prompts you with new feedback on the card's open pull request, "
-                    f"push your fixes with `herdboard merge {card.ref} --pr`.",
+                    f"push your fixes with `herdboard --json merge {card.ref} --pr`.",
                     "Do not move the card to Done",
                 ]:
                     self.assertIn(part, text)

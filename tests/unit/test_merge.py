@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from herdboard import merge, mockup, pr_write, restore, start
+from herdboard.model import HerdboardError
 from support.herdboard_cli import CliTestCase
 from support.herdboard_merge import MergeTestCase, PullRequestTestCase
 
@@ -532,7 +533,7 @@ class PullRequestFeedbackReadTests(unittest.TestCase):
                 review("bo", "APPROVED"),
                 review("cy", "APPROVED", "Looks fine, one nit"),
                 review("di", "COMMENTED", "", [("di", "2026-12-01T10:07:00Z"), ("me", "2026-12-01T10:08:00Z")]),
-                review("ed", "PENDING", "draft", submitted=None),
+                review("ed", "PENDING", "draft", [("ed", "2026-12-01T10:09:00Z")], submitted=None),
             ]
         )
         self.assertEqual(merge.read_pr_feedback(answer)["new_comments"], 3)
@@ -596,10 +597,14 @@ class PullRequestFeedbackTests(OpenPullRequestTestCase):
             "the inline review comments with `gh api repos/acme/api/pulls/7/comments`, "
             f"and the checks with `gh pr checks {url}`. "
             "Decide for each comment whether you agree with it. Do not fix a comment blindly. "
-            "Fix what you agree with, and fix failed checks that your change caused. Commit the fixes. "
-            f"Push them to the open pull request with `{command} merge {self.card.ref} --pr`. "
-            f"For each comment that you do not fix, reply on GitHub with `gh pr comment {url}` "
-            "or a reply in its inline thread, and give the reason. "
+            "Fix what you agree with, and fix failed checks that your change caused. "
+            f'While you work, keep the card in In progress: `{command} --json move {self.card.ref} "In progress"`. '
+            f"Commit the fixes. Push them to the open pull request with `{command} --json merge {self.card.ref} --pr`, "
+            "then move the card back to Review. "
+            f"For each comment that you do not fix, reply on GitHub with `gh pr comment {url}`, "
+            "or in its inline thread with "
+            "`gh api repos/acme/api/pulls/7/comments/<comment id>/replies -f body=...`, "
+            "and give the reason. "
             f'Log each decision with `{command} log {self.card.ref} "..."`.',
         )
 
@@ -625,8 +630,8 @@ class PullRequestFeedbackTests(OpenPullRequestTestCase):
         self.assertEqual(len(self.prompts()), 1)
         self.gh.comments.append(("bo", "2026-12-01T10:09:00Z"))
         self.poll()
-        self.assertEqual(self.prompts()[1:], [self.prompt("2 new review comments")])
-        self.assertEqual(len(self.feedback_log()), 2)
+        self.assertEqual(self.prompts()[1:], [self.prompt("1 more review comment (2 in total)")])
+        self.assertEqual(self.feedback_log()[1], f"PR feedback: 1 more review comment (2 in total): {self.gh.url}")
 
     def test_failed_ci_is_told_once_per_head(self):
         self.gh.ci = "FAILURE"
@@ -680,6 +685,33 @@ class PullRequestFeedbackTests(OpenPullRequestTestCase):
         self.assertEqual(len(self.feedback_log()), 1)
         self.assertEqual(self.prompts(), [])
 
+    def test_a_second_board_during_a_notice_does_not_tell_it_again(self):
+        self.gh.comments = [("ana", "2026-12-01T10:05:00Z")]
+        prompt = self.fake.__class__.__call__
+
+        def second_board(fake, argv, timeout=120):
+            if argv[1:3] == ["agent", "prompt"] and len(self.prompts()) == 0:
+                self.poll()
+            return prompt(fake, argv, timeout)
+
+        with patch.object(self.fake.__class__, "__call__", second_board):
+            self.poll()
+        self.assertEqual(len(self.prompts()), 1)
+        self.assertEqual(len(self.feedback_log()), 1)
+        record = self.records()[self.card.ref]
+        self.assertEqual((record["pr_told"]["comments"], record["pr_telling"]), (1, None))
+
+    def test_a_failed_factory_check_does_not_reach_the_board(self):
+        self.gh.comments = [("ana", "2026-12-01T10:05:00Z")]
+
+        def broken(ref):
+            raise HerdboardError("starts.json cannot be read")
+
+        with patch.object(merge, "factory_running", broken):
+            self.poll()
+        self.assertEqual(len(self.feedback_log()), 1)
+        self.assertEqual(self.prompts(), [])
+
     def test_a_failed_gh_sends_nothing(self):
         self.gh.graphql_fails = True
         self.gh.comments = [("ana", "2026-12-01T10:05:00Z")]
@@ -707,6 +739,8 @@ class PullRequestFeedbackTests(OpenPullRequestTestCase):
         self.gh.comments = [("ana", "2026-12-01T12:05:00Z")]
         self.poll()
         self.assertEqual(len(self.prompts()), 4)
+        # The prompt does not name the failed CI after the cap.
+        self.assertEqual(self.prompts()[-1], self.prompt("1 new review comment"))
         # A passing head resets the count.
         self.push("e" * 40)
         self.gh.ci = "SUCCESS"
