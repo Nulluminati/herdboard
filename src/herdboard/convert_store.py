@@ -63,7 +63,7 @@ def old_board_files(todos: Path) -> list[tuple[str, Path]]:
     found = [("inbox", todos / "inbox.md")] if (todos / "inbox.md").is_file() else []
     projects = todos / "projects"
     if projects.is_dir():
-        found.extend((path.stem, path) for path in sorted(projects.glob("*.md")))
+        found.extend((path.name.removesuffix(".md"), path) for path in sorted(projects.glob("*.md")))
     return found
 
 
