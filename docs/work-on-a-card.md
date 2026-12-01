@@ -138,7 +138,7 @@ Each card has a log in `log.md` in its card folder. A Linear card's log is in `<
 
 herdboard sets the author. In a card's agent pane, the author is the agent kind (`claude`, `pi` or `codex`). Some agents run their tool commands in a sandbox that cannot reach Herdr; there, herdboard names the agent that it last started in that pane. Entries that herdboard writes have the author `herdboard`. All other entries have the author `user`. The log works for Linear cards too, without a connection, and herdboard posts nothing to Linear.
 
-Agents record progress in the log, not in the card. `edit` fails with `agent_edit_denied` in a card's agent pane. This guards against mistakes. It is not a security boundary.
+Agents record progress in the log, not in the card. `edit` fails with `agent_edit_denied` in each agent pane of a card. These are the work agent, planner, agent reviewer and pull request writer panes, and the factory lens reviewer and approver panes. This guards against mistakes. It is not a security boundary.
 
 When you change the title, the details or the attachments of a started card, herdboard tells the card's live work agent. `edit`, `attach` and the board's edit dialog send the agent a prompt, such as ``Card toig changed: title, details. Run `herdboard --json show toig` and read the changes before you go on.`` The prompt names the command that runs this herdboard, with `--config` when the board uses a config file that is not the default, as the brief does. Each `edit` or `attach` sends its own prompt. Claude Code queues the prompt while the agent works. The prompt does not contain the new text. herdboard adds a log entry, such as `Told agent hb-toig: details.` Changes of tags, due date, type or parent send no prompt. Planners, reviewers and pull request writers get no prompt.
 
@@ -221,6 +221,32 @@ Pull request:
 When the branch already has an open pull request, `merge --pr` only pushes the new commits. `--rewrite` also has an agent write the title and description again, which replaces edits made on GitHub. On the board, `m` asks before it rewrites.
 
 A failure logs `PR not opened: <reason>` and shows a notification.
+
+### PR feedback
+
+While a board is open, it reads each started card's open pull request at most once a minute, with one `gh api graphql` call. The start record keeps the head commit, the CI result (`pr_ci`) and the number of new review comments (`pr_new_comments`).
+
+A new review comment is a conversation comment, an inline review comment, or a submitted review that requests changes or has a body. It counts only when it is newer than the commit time of the head commit, and its author is not the `gh` user. The card's agent uses the same `gh` user, so its own replies do not count. Your own review comments also do not count and do not prompt the agent: tell the agent yourself. Bot comments count. Draft (pending) reviews do not count.
+
+A push of a new commit resets the count. The count stays until that push, also after the agent replies to every comment and fixes none. A commit made before a comment and pushed after it keeps that comment new, and herdboard tells the agent about it again.
+
+When the count grows, a comment is newer than the last one told, or CI fails on a head commit that herdboard has not told about, herdboard:
+
+1. Logs `PR feedback: 2 new review comments, CI failed: <url>`. A later comment on the same head commit logs `PR feedback: 1 more review comment (3 in total): <url>`. When the count does not grow (the query reads at most 100 comments, or a comment was deleted), it logs `PR feedback: new review comments since the last notice (3 in total): <url>`. A count with `+`, such as `100+`, is a lower limit: the query read a full window of new comments.
+2. Shows a Herdr notification.
+3. Prompts the card's live work agent, and logs `Told agent <name>: PR feedback.`
+
+The prompt names the pull request and what is new, but no text from GitHub. It tells the agent to read the comments and checks with `gh`, judge each comment, keep the card in In progress while it works, fix what it agrees with, push with `merge <id> --pr` (or stop when the pull request is no longer open), move the card back to Review, and reply on GitHub with its reason for each comment it does not fix.
+
+Each board claims a notice in the start record before it tells it, so two open boards tell the same feedback once. A failed prompt still counts as told: herdboard does not keep a prompt for later.
+
+On a public repository, herdboard sends no prompt by default, because any GitHub user can comment there. It logs `No PR feedback prompt to the agent: the repository is public. ...` once for the pull request instead, when the agent runs. The `pr_feedback_prompt` setting in the config or in the board's `board.toml` changes this: `all` also prompts on public repositories, and `off` never prompts. See [configuration](configuration.md).
+
+herdboard also sends no prompt when the agent does not run, when a factory run of the card is active, or when the board runs in the agent's own pane. The marks, the log entry and the notification still happen. herdboard does not keep the prompt for a later agent, and it does not move the card.
+
+A new pull request of the card starts over: herdboard forgets what it told, the CI count and the public-repository note of the last one. The card shows no `CI failed` or comment marks until the board reads the new pull request.
+
+After CI fails on 3 pushes in a row that the agent was told about, herdboard logs `PR feedback: CI failed on 3 pushes in a row; no more CI prompts to the agent.` and stops the CI prompts. New comments still prompt the agent, and those prompts do not name the failed CI. A head commit whose CI passes resets the count.
 
 ## pr-sync
 

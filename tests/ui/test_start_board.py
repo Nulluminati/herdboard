@@ -4,10 +4,8 @@ import asyncio
 import json
 import os
 import subprocess
-import tempfile
 import threading
 import time
-import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -20,21 +18,15 @@ from herdboard.identity import RepoIdentity
 from herdboard.model import HerdboardError
 from herdboard.start import StartError
 from herdboard.store import Store
+from support.herdboard_board import PilotTestCase
 from support.herdboard_verification import plan as verified_plan
 
 
-class StartBoardTests(unittest.IsolatedAsyncioTestCase):
+class StartBoardTests(PilotTestCase):
     async def asyncSetUp(self):
-        asyncio.get_running_loop().set_debug(False)
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        root = Path(self.temp.name)
-        env = patch.dict(os.environ, {"XDG_STATE_HOME": str(root / "state")})
-        env.start()
-        self.addCleanup(env.stop)
-        self.store = Store(Config(todos_dir=root / "todos"))
-        self.root = root
-        self.config_file = root / "config.toml"
+        await super().asyncSetUp()
+        self.store = Store(Config(todos_dir=self.root / "todos"))
+        self.config_file = self.root / "config.toml"
         self.path = self.store.ensure_inbox()
         self.card = self.store.add(self.path, "Start test")
         # A factory start needs the plan's verification contract.
@@ -1054,7 +1046,7 @@ class StartBoardTests(unittest.IsolatedAsyncioTestCase):
         )
         app = self.app()
 
-        def merged():
+        def merged(**options):
             records = start._read(start.state_dir() / "starts.json")
             records[self.card.ref]["pr_state"] = "merged"
             start._write(start.state_dir() / "starts.json", records)
@@ -1070,6 +1062,39 @@ class StartBoardTests(unittest.IsolatedAsyncioTestCase):
                 await app.check_files()
                 await pilot.pause()
                 self.assertTrue(any("worktree still exists" in w.plain for w in app.query(".card")))
+
+    async def test_the_card_shows_failed_ci_and_new_comments(self):
+        from herdboard import merge, start
+
+        path = self.path.parent / "worktree"
+        path.mkdir()
+        record = {
+            "worktree_path": str(path),
+            "pr_url": "https://github.com/acme/api/pull/7",
+            "pr_state": "open",
+            "pr_feedback_url": "https://github.com/acme/api/pull/7",
+            "pr_ci": "failed",
+            "pr_new_comments": 2,
+        }
+        start._write(start.state_dir() / "starts.json", {self.card.ref: record})
+        app = self.app()
+        polls = []
+
+        def fixed(**options):
+            polls.append(options)
+            records = start._read(start.state_dir() / "starts.json")
+            records[self.card.ref].update(pr_ci="passed", pr_new_comments=0)
+            start._write(start.state_dir() / "starts.json", records)
+
+        with patch.object(merge, "refresh_pr_states", side_effect=fixed):
+            async with app.run_test() as pilot:
+                await pilot.pause()
+                plain = [w.plain for w in app.query(".card")]
+                self.assertTrue(any("CI failed" in text and "2 new comments" in text for text in plain), plain)
+                await app.check_files()
+                self.assertIs(polls[0]["store"], app.store)
+                plain = [w.plain for w in app.query(".card")]
+                self.assertFalse(any("CI failed" in text or "new comment" in text for text in plain), plain)
 
     async def test_real_starter_runs_in_thread_for_inbox_view(self):
         await self._real_starter("inbox")
@@ -1198,18 +1223,12 @@ class StartBoardTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(any("No checkout" in str(call) for call in notify.call_args_list))
 
 
-class TargetBoardTests(unittest.IsolatedAsyncioTestCase):
+class TargetBoardTests(PilotTestCase):
     """A card without a repository asks where it runs: a repository, a new one, or none."""
 
     async def asyncSetUp(self):
-        asyncio.get_running_loop().set_debug(False)
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        root = Path(self.temp.name)
-        env = patch.dict(os.environ, {"XDG_STATE_HOME": str(root / "state")})
-        env.start()
-        self.addCleanup(env.stop)
-        self.store = Store(Config(todos_dir=root / "todos", projects_dir=root / "Projects"))
+        await super().asyncSetUp()
+        self.store = Store(Config(todos_dir=self.root / "todos", projects_dir=self.root / "Projects"))
         self.path = self.store.ensure_inbox()
         self.card = self.store.add(self.path, "Research corvid memory")
         self.other = self.store.init_board(RepoIdentity("github.com/acme/web", "github.com", ("acme", "web")))
@@ -1385,18 +1404,12 @@ class TargetBoardTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(str(app.screen.title_text), "Choose the reviewer")
 
 
-class ParallelBoardTests(unittest.IsolatedAsyncioTestCase):
+class ParallelBoardTests(PilotTestCase):
     """An action on one card blocks only that card and its parent. Other cards stay free."""
 
     async def asyncSetUp(self):
-        asyncio.get_running_loop().set_debug(False)
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        root = Path(self.temp.name)
-        env = patch.dict(os.environ, {"XDG_STATE_HOME": str(root / "state")})
-        env.start()
-        self.addCleanup(env.stop)
-        self.store = Store(Config(todos_dir=root / "todos", projects_dir=root / "Projects"))
+        await super().asyncSetUp()
+        self.store = Store(Config(todos_dir=self.root / "todos", projects_dir=self.root / "Projects"))
         self.path = self.store.ensure_inbox()
         self.a = self.store.add(self.path, "Card A")
         self.b = self.store.add(self.path, "Card B")

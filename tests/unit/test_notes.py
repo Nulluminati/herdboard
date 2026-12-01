@@ -161,6 +161,10 @@ class PreviewTests(unittest.TestCase):
         text = "```\n~~~\n\n```"
         self.assertEqual(notes.preview_markdown(text), text)
 
+    def test_a_note_with_crlf_line_endings_closes_its_code_fence(self):
+        text = "intro\r\n\r\n```\r\ncode\r\n```\r\n\r\nafter\r\n"
+        self.assertEqual(notes.preview_markdown(text), "intro\n\n&nbsp;\n\n```\ncode\n```\n\n&nbsp;\n\nafter\n")
+
     def test_an_empty_note_stays_empty(self):
         self.assertEqual(notes.preview_markdown(""), "")
 

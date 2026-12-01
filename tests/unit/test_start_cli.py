@@ -44,6 +44,15 @@ class StartCliTests(unittest.TestCase):
         with self.assertRaises(HerdboardError):
             load_config(self.config)
 
+    def test_pr_feedback_prompt_setting(self):
+        self.assertEqual(load_config(self.config).pr_feedback_prompt, "private")
+        for value in ("all", "off", "private"):
+            self.config.write_text(f'pr_feedback_prompt = "{value}"\n')
+            self.assertEqual(load_config(self.config).pr_feedback_prompt, value)
+        self.config.write_text('pr_feedback_prompt = "public"\n')
+        with self.assertRaises(HerdboardError):
+            load_config(self.config)
+
     def test_config_errors(self):
         for text in ('start_agent = "unsupported"', "start_agent = 2", 'start_column = ""', "start_column = []"):
             with self.subTest(text=text):

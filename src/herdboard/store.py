@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING
 
 from . import card_file
 from .card_file import BoardFile, CardFile, ColumnFile
-from .config import MERGE_MODES, Config
+from .config import MERGE_MODES, PR_FEEDBACK_PROMPTS, Config
 from .identity import RepoIdentity, find_board, new_board_path, same_repo
 from .linear_links import ProjectLink, parse_links
 from .linear_pins import IssuePin, parse_pins
@@ -99,6 +99,12 @@ class CardView:
     # Board-only start status: a worktree still there after Done, and the pull request state.
     worktree_left: bool = False
     pr_state: str | None = None
+    # Board-only: the CI result ("failed", "passed", "pending") of the open pull request's head commit,
+    # and the count of review comments by others since that commit.
+    pr_ci: str | None = None
+    pr_new_comments: int = 0
+    # Board-only: True when `pr_new_comments` is a lower limit (the query read a full window).
+    pr_new_comments_more: bool = False
     # Board-only: the URL of the card's pull request, from its start record.
     pr_url: str | None = None
     # Board-only: the kind of agent that `start` started for the card, while its worktree exists.
@@ -150,6 +156,8 @@ class BoardMeta:
     # The board's `merge` setting: "local", "pr" or None for the config default.
     merge: str | None = None
     pins: list[IssuePin] = field(default_factory=list)
+    # The board's `pr_feedback_prompt` setting: "private", "all", "off" or None for the config default.
+    pr_feedback_prompt: str | None = None
 
 
 @dataclass
@@ -451,17 +459,22 @@ class Store:
         except FormatError as error:
             return BoardMeta(None, [], str(error))
         merge = file.merge
+        prompt = file.pr_feedback_prompt
         if merge not in (None, *MERGE_MODES):
-            return BoardMeta(file.repo, [], f"{path}: merge must be local or pr")
+            good_prompt = prompt if prompt in PR_FEEDBACK_PROMPTS else None
+            return BoardMeta(file.repo, [], f"{path}: merge must be local or pr", pr_feedback_prompt=good_prompt)
+        if prompt not in (None, *PR_FEEDBACK_PROMPTS):
+            return BoardMeta(file.repo, [], f"{path}: pr_feedback_prompt must be private, all or off", merge=merge)
         try:
             return BoardMeta(
                 file.repo,
                 parse_links(file.tables("linear-projects")),
                 merge=merge,
                 pins=parse_pins(file.tables("linear-issues")),
+                pr_feedback_prompt=prompt,
             )
         except FormatError as error:
-            return BoardMeta(file.repo, [], f"{path}: {error}", merge=merge)
+            return BoardMeta(file.repo, [], f"{path}: {error}", merge=merge, pr_feedback_prompt=prompt)
 
     def update_links(self, path: Path, change: Callable[[list[ProjectLink]], list[ProjectLink]]) -> list[ProjectLink]:
         """Rewrite the `linear-projects` tables of a board with `change(links)`."""

@@ -61,6 +61,26 @@ def plain(lines):
 
 
 class DetailsLinesTests(unittest.TestCase):
+    def test_the_start_line_shows_failed_ci_and_new_comments(self):
+        record = {**RECORD, "pr_feedback_url": RECORD["pr_url"], "pr_ci": "failed", "pr_new_comments": 1}
+        data = {"ref": "t123", "card": card(), "record": record, "attachments": [], "log": []}
+        lines = plain(details.details_lines(data, 120, 20))
+        self.assertEqual(
+            lines[1], "claude opus (high) · t123-fix-login-timeout → main · PR #12 open · CI failed · 1 new comment"
+        )
+
+    def test_the_start_line_shows_a_full_query_window_as_a_lower_limit(self):
+        record = {**RECORD, "pr_feedback_url": RECORD["pr_url"], "pr_new_comments": 100, "pr_new_comments_more": True}
+        data = {"ref": "t123", "card": card(), "record": record, "attachments": [], "log": []}
+        lines = plain(details.details_lines(data, 120, 20))
+        self.assertTrue(lines[1].endswith("PR #12 open · 100+ new comments"), lines[1])
+
+    def test_the_start_line_hides_the_marks_of_another_pull_request(self):
+        record = {**RECORD, "pr_feedback_url": "https://github.com/acme/api/pull/11", "pr_ci": "failed"}
+        data = {"ref": "t123", "card": card(), "record": record, "attachments": [], "log": []}
+        lines = plain(details.details_lines(data, 120, 20))
+        self.assertTrue(lines[1].endswith("PR #12 open"), lines[1])
+
     def test_a_started_card_with_everything(self):
         data = {
             "ref": "t123",

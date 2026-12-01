@@ -48,7 +48,7 @@ cards = ["t2a6"]
 ```
 
 - `format` is the version of the store format.
-- `repo` and `merge` are optional. `[[linear-projects]]` and `[[linear-issues]]` hold the linked Linear projects and the pinned issues.
+- `repo`, `merge` and `pr_feedback_prompt` are optional. `[[linear-projects]]` and `[[linear-issues]]` hold the linked Linear projects and the pinned issues.
 - Each `[[column]]` has a `name`, an optional card `limit`, and the IDs of its cards in order. At most one column has `done = true`. Without it, a column named Done is the done column. A move into the done column checks the card, and a move out clears it.
 
 `card.md` is TOML frontmatter between `+++` lines, then the details as plain Markdown:
@@ -129,12 +129,14 @@ herdboard keeps its state in `~/.local/state/herdboard/`:
 
 ### Restore records
 
-Herdr restores each pane's workspace, label and folder after a restart, but not the command that runs in it. herdboard writes a record when it opens a details pane, and the board writes one for its own pane when that pane has a label. Each record is a JSON object with four strings:
+Herdr restores each pane's workspace, label and folder after a restart, but not the command that runs in it. herdboard writes a record when it opens a details pane, and the board writes one for its own pane when that pane has a label. Each record is a JSON object with five strings:
 
 ```json
-{"workspace_id": "w1", "label": "details - t123", "cwd": "/home/me/Projects/api", "command": "herdboard details t123"}
+{"workspace_id": "w1", "label": "details - t123", "cwd": "/home/me/Projects/api", "command": "herdboard details t123", "session": "/home/me/.config/herdr/herdr.sock"}
 ```
 
-At Herdr startup, `herdboard restore-panes` looks at every pane with the same workspace, label and folder as a record. Herdr can give a restored pane a new ID, so the record names no pane ID. When the only process in the pane is its shell, with no `-c` command, herdboard runs the record's command there with `herdr pane run`. It waits up to 10 seconds for a shell that has not started. A pane that Herdr starts with its own command, such as a default-layout tab, is left alone. A record without a matching pane is deleted, and so are the records of a workspace that `finish` closes.
+`session` names the Herdr session of the pane by its socket path, the `HERDR_SOCKET_PATH` that Herdr gives its panes and plugin commands. Each session (`herdr --session NAME`) has its own workspace IDs, so two sessions can each have a workspace `w1` with the same pane. herdboard reads, runs and deletes only the records of its own session. It leaves a record without `session` alone.
 
-Another tool can write records in the same format: herdboard runs any record's command. Use a file name that no other record uses.
+At Herdr startup, `herdboard restore-panes` looks at every pane with the same workspace, label and folder as a record. Herdr can give a restored pane a new ID, so the record names no pane ID. When the only process in the pane is its shell, with no `-c` command, herdboard runs the record's command there with `herdr pane run`. It waits up to 10 seconds for a shell that has not started. A pane that Herdr starts with its own command, such as a default-layout tab, is left alone. A record of the session without a matching pane is deleted, and so are the records of a workspace that `finish` closes.
+
+Another tool can write records in the same format: herdboard runs the command of any record of its session. Use a file name that no other record uses.

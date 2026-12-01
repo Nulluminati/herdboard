@@ -21,6 +21,8 @@ LAYOUT = {
 }
 BUSY = {"foreground_processes": [{"argv": ["herdboard", "details", "t1"], "pid": 11}], "shell_pid": 10}
 STARTING = {"foreground_processes": [], "shell_pid": 10}
+SOCKET = "/home/me/.config/herdr/herdr.sock"
+OTHER_SOCKET = "/home/me/.config/herdr/sessions/other/herdr.sock"
 
 
 class RestoreHerdr:
@@ -66,7 +68,7 @@ class RestoreCase(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.state = Path(temp.name)
-        env = mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.state)})
+        env = mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.state), "HERDR_SOCKET_PATH": SOCKET})
         env.start()
         self.addCleanup(env.stop)
         self.fake = RestoreHerdr()
@@ -80,8 +82,13 @@ class RestoreCase(unittest.TestCase):
     def records(self):
         folder = self.state / "herdboard" / "restore"
         return sorted(
-            (json.loads(p.read_text()) for p in folder.glob("*.json")), key=lambda r: (r["label"], r["workspace_id"])
+            (json.loads(p.read_text()) for p in folder.glob("*.json")),
+            key=lambda r: (r["label"], r["workspace_id"], r.get("session", "")),
         )
+
+    def in_session(self, socket):
+        """Run the block as a command of another Herdr session, which Herdr names by its socket."""
+        return mock.patch.dict(os.environ, {"HERDR_SOCKET_PATH": socket})
 
 
 class RememberTests(RestoreCase):
@@ -91,8 +98,20 @@ class RememberTests(RestoreCase):
         self.assertEqual(
             self.records(),
             [
-                {"workspace_id": "w1", "label": "details - t1", "cwd": "/repo", "command": "herdboard details t1"},
-                {"workspace_id": "w1", "label": "herdboard", "cwd": "/repo", "command": "herdboard board"},
+                {
+                    "workspace_id": "w1",
+                    "label": "details - t1",
+                    "cwd": "/repo",
+                    "command": "herdboard details t1",
+                    "session": SOCKET,
+                },
+                {
+                    "workspace_id": "w1",
+                    "label": "herdboard",
+                    "cwd": "/repo",
+                    "command": "herdboard board",
+                    "session": SOCKET,
+                },
             ],
         )
 
@@ -112,11 +131,36 @@ class RememberTests(RestoreCase):
         restore.forget("w1")
         self.assertEqual([r["workspace_id"] for r in self.records()], ["w2"])
 
+    def test_each_session_keeps_its_own_record_of_the_same_pane(self):
+        restore.remember("w1", "herdboard", "/repo", "herdboard board")
+        with self.in_session(OTHER_SOCKET):
+            restore.remember("w1", "herdboard", "/repo", "herdboard board --prs")
+        self.assertEqual(
+            [(r["session"], r["command"]) for r in self.records()],
+            [(SOCKET, "herdboard board"), (OTHER_SOCKET, "herdboard board --prs")],
+        )
+
+    def test_forget_leaves_the_records_of_another_session(self):
+        restore.remember("w1", "herdboard", "/repo", "herdboard board")
+        with self.in_session(OTHER_SOCKET):
+            restore.remember("w1", "herdboard", "/repo", "herdboard board")
+        restore.forget("w1")
+        self.assertEqual([r["session"] for r in self.records()], [OTHER_SOCKET])
+
     def test_remember_pane_reads_the_label_workspace_and_cwd(self):
         self.fake.panes = [pane("w1:p3", "herdboard", "/work")]
         restore.remember_pane("w1:p3", "herdboard board")
         self.assertEqual(
-            self.records(), [{"workspace_id": "w1", "label": "herdboard", "cwd": "/work", "command": "herdboard board"}]
+            self.records(),
+            [
+                {
+                    "workspace_id": "w1",
+                    "label": "herdboard",
+                    "cwd": "/work",
+                    "command": "herdboard board",
+                    "session": SOCKET,
+                }
+            ],
         )
 
     def test_remember_pane_skips_a_pane_without_a_label(self):
@@ -160,6 +204,27 @@ class RestorePanesTests(RestoreCase):
         restore.restore_panes()
         self.assertEqual(self.records(), [])
         self.assertEqual(self.fake.runs(), [])
+
+    def test_leaves_the_records_of_another_session(self):
+        with self.in_session(OTHER_SOCKET):
+            restore.remember("w1", "details - t1", "/repo", "herdboard details t1")
+            restore.remember("w9", "herdboard", "/repo", "herdboard board")
+        self.fake.panes = [pane("w1:p1", "details - t1")]
+        self.fake.processes = {"w1:p1": SHELL}
+        restore.restore_panes()
+        self.assertEqual(self.fake.runs(), [])
+        self.assertEqual([r["session"] for r in self.records()], [OTHER_SOCKET, OTHER_SOCKET])
+
+    def test_leaves_a_record_that_names_no_session(self):
+        folder = self.state / "herdboard" / "restore"
+        folder.mkdir(parents=True)
+        record = {"workspace_id": "w1", "label": "herdboard", "cwd": "/repo", "command": "herdboard board"}
+        (folder / "old.json").write_text(json.dumps(record))
+        self.fake.panes = [pane("w1:p1", "herdboard")]
+        self.fake.processes = {"w1:p1": SHELL}
+        restore.restore_panes()
+        self.assertEqual(self.fake.runs(), [])
+        self.assertEqual(self.records(), [record])
 
     def test_skips_a_record_that_is_not_valid(self):
         folder = self.state / "herdboard" / "restore"

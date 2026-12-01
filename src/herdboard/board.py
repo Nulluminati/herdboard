@@ -91,7 +91,7 @@ from .plan import Planner, mark_planning
 from .promote import Promoter
 from .promote_convert import promoted_identifier
 from .review import Reviewer
-from .start import Starter, codex_model_choices, mark_removed, pi_model_choices
+from .start import Starter, codex_model_choices, mark_removed, new_comments_label, pi_model_choices
 from .store import KEEP, BoardMeta, CardView, Store
 from .updates import herdboard_version
 from .views import LinearResult
@@ -167,6 +167,7 @@ ICONS = {
     "pr": "\uf407",
     "sub_cards": "\uf0ae",
     "comments": "\uf27b",
+    "ci/failed": PR_STATES["ci:failed"][0],
     "phase/planning": "\uf040",
     "phase/planned": "\uf0f6",
     "phase/reviewing": "\uf002",
@@ -807,6 +808,11 @@ def card_face(
         add(Text(icon_label("branch", "worktree removed", icon_style), style="bold yellow"))
     if card.pr_state:
         add(Text(icon_label("pr", f"PR {card.pr_state}", icon_style), style=PR_STYLES.get(card.pr_state, "dim")))
+        if card.pr_ci == "failed":
+            add(Text(icon_label("ci/failed", "CI failed", icon_style), style="bold red"))
+        if card.pr_new_comments:
+            label = new_comments_label(card.pr_new_comments, card.pr_new_comments_more)
+            add(Text(icon_label("comments", label, icon_style), style="bold yellow"))
     if card.worktree_left:
         add(Text(icon_label("branch", "worktree still exists", icon_style), style="bold yellow"))
     if card.changes is not None:
@@ -6080,6 +6086,9 @@ class HerdboardApp(App):
                     card.worktree,
                     card.worktree_left,
                     card.pr_state,
+                    card.pr_ci,
+                    card.pr_new_comments,
+                    card.pr_new_comments_more,
                     card.agent_review,
                     card.pr_writing,
                     card.planning,
@@ -6098,7 +6107,7 @@ class HerdboardApp(App):
 
         old = status()
         try:
-            await asyncio.to_thread(merge_module.refresh_pr_states)
+            await asyncio.to_thread(merge_module.refresh_pr_states, store=self.store, config_file=self.config_file)
             await asyncio.to_thread(mark_removed, cards)
             await asyncio.to_thread(mark_planning, cards)
             await asyncio.to_thread(attachments.mark, self.store.config, cards)

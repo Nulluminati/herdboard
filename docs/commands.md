@@ -9,7 +9,7 @@
 | `herdboard show <id> [--log]` | Show a card, its attachments and its last 10 log entries. `--log` shows them all |
 | `herdboard move <id> <column> [--position top\|bottom] [--state]` | Move a card to a column |
 | `herdboard move <id> --up\|--down` | Move a todo up or down in its column |
-| `herdboard move <id> [column] --board NAME` | Move a todo, with its card folder, to another board. A started card cannot move |
+| `herdboard move <id> [column] --board NAME` | Move a todo, with its card folder, to another board. A started card cannot move. A parent with sub-cards cannot move, also when a sub-card is archived |
 | `herdboard done <id> [--state]` | Move a card to its board's done column |
 | `herdboard edit <id> [--title] [--body \| --body-file] [--tag NAME... \| --no-tags] [--due YYYY-MM-DD \| --no-due] [--parent ID \| --no-parent] [--type NAME \| --no-type] [--no-notify]` | Change a todo's title, details, tags, due date, parent or type. `--tag` replaces the tags. `--body ""` removes the details. A change of the title or details sends the card's running agent a prompt to read the card again; `--no-notify` sends none |
 | `herdboard log <id> "text"` | Add an entry to the card's activity log |
@@ -25,7 +25,7 @@
 | `herdboard start <id> [--agent claude\|pi\|codex] [--model] [--thinking] [--no-agent] [--repo] [--no-repo] [--new-repo [PATH]] [--checkout PATH] [--base BRANCH] [--factory [--rounds N \| --preset NAME]]` | Start work on a card. Without a repository: `--no-repo` runs it in a card folder, `--new-repo` creates a repository first. `--factory` starts a [factory run](factory-runs.md) |
 | `herdboard factory <id> [--stop]` | Show a card's factory run, or stop it |
 | `herdboard review <id> [--human \| --agent \| --both] [--reviewer claude\|pi\|codex] [--model] [--thinking]` | Review a started card's work |
-| `herdboard merge <id> [--local \| --pr] [--rewrite] [--force]` | Merge the card branch, or open a draft pull request |
+| `herdboard merge <id> [--local \| --pr] [--rewrite] [--force]` | Merge the card branch, or open a draft pull request. On a branch with an open pull request, `--pr` pushes the new commits |
 | `herdboard pr-sync <id> [--fetch]` | Push the card branch, then replace the open pull request's title and description with `pr.md`. `--fetch` writes the GitHub text to a new `pr.md` instead, and changes nothing |
 | `herdboard finish <id> [--force]` | Remove a merged card's worktree and branch, and move it to Done |
 | `herdboard board --prs` | Open the board on its pull request list |

@@ -6,6 +6,17 @@ All notable changes to herdboard are in this file. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The board now reads each started card's open pull request for new review
+  comments and failed CI. The card shows `CI failed` and `N new comments`.
+  herdboard logs the feedback, shows a Herdr notification and prompts the
+  card's live agent to judge the comments, fix what it agrees with, push with
+  `merge <id> --pr`, and reply on GitHub to the rest. By default the prompt
+  goes only to cards on private repositories, where strangers cannot comment.
+  The `pr_feedback_prompt` setting (`private`, `all` or `off`) in the config or
+  a board's `board.toml` changes this.
+
 ### Fixed
 
 - `herdboard update` now updates the `herdboard` command when the Herdr plugin

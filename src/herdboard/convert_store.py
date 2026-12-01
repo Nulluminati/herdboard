@@ -63,7 +63,7 @@ def old_board_files(todos: Path) -> list[tuple[str, Path]]:
     found = [("inbox", todos / "inbox.md")] if (todos / "inbox.md").is_file() else []
     projects = todos / "projects"
     if projects.is_dir():
-        found.extend((path.stem, path) for path in sorted(projects.glob("*.md")))
+        found.extend((path.name.removesuffix(".md"), path) for path in sorted(projects.glob("*.md")))
     return found
 
 
@@ -330,6 +330,10 @@ def convert_store(
         raise ConvertError(
             f"{todos / 'projects' / 'inbox.md'} has the name of the inbox board. Rename it, then convert"
         )
+    for name, path in sources:
+        # The board name becomes a folder name: `.` and `..` would put the board outside `boards/`.
+        if name in ("", ".", "..") or "/" in name or "\\" in name:
+            raise ConvertError(f"{path}: {name!r} is not a valid board name. Rename the file, then convert")
     markers, titles = old_settings(config_file)
     now = datetime.now().astimezone().replace(microsecond=0)
     old_logs = todos / ".herdboard" / "log"

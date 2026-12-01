@@ -46,7 +46,9 @@ def preview_markdown(text: str) -> str:
 
     Markdown draws a run of blank lines as one gap. The preview shows each blank line as
     one empty row instead, as the note was typed. Blank lines in a code fence stay. In a list,
-    the empty paragraph is indented into the list item, so the list and the item stay whole."""
+    the empty paragraph is indented into the list item, so the list and the item stay whole.
+    A CRLF line ending counts as LF, so a fence line that ends in a carriage return closes."""
+    text = text.replace("\r\n", "\n")
     if not text:
         return ""
     end = "\n" if text.endswith("\n") else ""
