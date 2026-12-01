@@ -681,6 +681,14 @@ class ConfigTest(StoreTestCase):
         board.write_text(board.read_text().replace('"all"', '"sometimes"'))
         self.assertIn("pr_feedback_prompt must be private, all or off", self.store.board_meta(path).error)
 
+    def test_a_bad_linear_table_keeps_the_pr_feedback_prompt_setting(self):
+        path = self.put("p", [("Todo", [])])
+        board = path / "board.toml"
+        board.write_text('pr_feedback_prompt = "off"\n' + board.read_text() + '\n[[linear-projects]]\nid = "p1"\n')
+        meta = self.store.board_meta(path)
+        self.assertIn("linear-projects", meta.error)
+        self.assertEqual(meta.pr_feedback_prompt, "off")
+
     def test_bad_merge_is_reported(self):
         path = self.put("p", [("Todo", [])], merge="sometimes")
         self.assertIn("merge must be local or pr", self.store.board_meta(path).error)

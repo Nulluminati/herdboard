@@ -471,7 +471,7 @@ class Store:
                 pr_feedback_prompt=prompt,
             )
         except FormatError as error:
-            return BoardMeta(file.repo, [], f"{path}: {error}", merge=merge)
+            return BoardMeta(file.repo, [], f"{path}: {error}", merge=merge, pr_feedback_prompt=prompt)
 
     def update_links(self, path: Path, change: Callable[[list[ProjectLink]], list[ProjectLink]]) -> list[ProjectLink]:
         """Rewrite the `linear-projects` tables of a board with `change(links)`."""
