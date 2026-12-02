@@ -9,56 +9,71 @@ from support.herdboard_board import BoardTestCase, settle
 from support.herdboard_icons import ATTACHMENT, CALENDAR, TYPE_ICONS
 
 
+def labels(style):
+    """The type, due date and attachment labels that a card and its details show in `style`."""
+    if style == "nerd":
+        return f"{TYPE_ICONS['feature']} feature", f"{CALENDAR} Due Nov 1", ATTACHMENT
+    return "feature", "Due Nov 1", "files"
+
+
 class IconBoardTests(BoardTestCase):
-    async def test_modes_reach_cards_details_and_card_replacement_at_narrow_widths(self):
+    def add_card(self):
+        """A feature card with a tag, a due date and an attached file."""
         item = self.store.add(self.repo_path, "Ship it", "Backlog", type="feature", tags=["api"], due="2026-11-01")
         source = self.root / "spec.md"
         source.write_text("# Spec\n")
         attachments.add(self.store, item.ref, source)
+        return item
+
+    def make_styled_app(self, style):
+        self.config.icon_style = style
+        self.config.tag_style = "block"
+        return self.make_app()
+
+    async def test_modes_fit_the_card_face_and_its_replacement_at_narrow_widths(self):
+        item = self.add_card()
         stored = (self.repo_path / "board.toml").read_bytes()
         for width in (24, 80):
             for style in ("plain", "nerd"):
                 with self.subTest(width=width, style=style):
-                    self.config.icon_style = style
-                    self.config.tag_style = "block"
-                    app = self.make_app()
+                    kind, due, files = labels(style)
+                    app = self.make_styled_app(style)
                     async with app.run_test(size=(width, 30)) as pilot:
                         await pilot.pause()
                         widget = app.query_one(".card")
-                        self.assertIn(
-                            f"{TYPE_ICONS['feature']} feature" if style == "nerd" else "feature", widget.plain
-                        )
-                        self.assertIn(f"{CALENDAR} Due Nov 1" if style == "nerd" else "Due Nov 1", widget.plain)
-                        label = ATTACHMENT if style == "nerd" else "files"
-                        self.assertIn(label, widget.plain)
+                        self.assertIn(kind, widget.plain)
+                        self.assertIn(due, widget.plain)
+                        self.assertIn(files, widget.plain)
                         first = widget.render_line(0).text.rstrip()
-                        self.assertTrue(first.endswith(f"{label} {item.ref}"), first)
+                        self.assertTrue(first.endswith(f"{files} {item.ref}"), first)
                         self.assertEqual(cell_len(first), widget.size.width)
-                        await pilot.press("enter")
-                        await settle(pilot)
-                        screen = app.screen
-                        self.assertIsInstance(screen, board.DetailScreen)
-                        self.assertIn(
-                            f"{TYPE_ICONS['feature']} feature" if style == "nerd" else "feature",
-                            screen.query_one("#detail-meta").plain,
-                        )
-                        self.assertIn(
-                            f"{CALENDAR} Due Nov 1" if style == "nerd" else "Due Nov 1",
-                            screen.query_one("#detail-chips").plain,
-                        )
-                        self.assertEqual(
-                            str(screen.query_one("#detail-files").border_title),
-                            f"{ATTACHMENT} Attachments" if style == "nerd" else "Attachments",
-                        )
-                        await pilot.press("escape")
                         self.store.edit(item.ref, body=["Updated details"])
                         await app.reload(item.ref)
                         await pilot.pause()
                         self.assertIn("Updated details", app.query_one(".card").plain)
-                        if style == "nerd":
-                            self.assertIn(TYPE_ICONS["feature"], app.query_one(".card").plain)
+                        self.assertIn(kind, app.query_one(".card").plain)
                         self.store.edit(item.ref, body=[])
         self.assertEqual((self.repo_path / "board.toml").read_bytes(), stored)
+
+    async def test_modes_reach_the_detail_screen(self):
+        self.add_card()
+        # The detail text does not depend on the width; the narrow width is the harder layout.
+        for style in ("plain", "nerd"):
+            with self.subTest(style=style):
+                kind, due, _ = labels(style)
+                app = self.make_styled_app(style)
+                async with app.run_test(size=(24, 30)) as pilot:
+                    await pilot.pause()
+                    await pilot.press("enter")
+                    await settle(pilot)
+                    screen = app.screen
+                    self.assertIsInstance(screen, board.DetailScreen)
+                    self.assertIn(kind, screen.query_one("#detail-meta").plain)
+                    self.assertIn(due, screen.query_one("#detail-chips").plain)
+                    self.assertEqual(
+                        str(screen.query_one("#detail-files").border_title),
+                        f"{ATTACHMENT} Attachments" if style == "nerd" else "Attachments",
+                    )
 
     async def test_round_tags_stay_independent_in_plain_mode(self):
         self.config.icon_style = "plain"
