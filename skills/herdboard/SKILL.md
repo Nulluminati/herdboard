@@ -121,6 +121,7 @@ herdboard --json start tep3 --factory --rounds 2   # lens reviewers check each m
 # Automations: --factory --factory-preset NAME; cannot combine with agent/model/thinking overrides.
 herdboard --json start tep3 --factory --preset cheap  # complete named run; no agent/model/thinking/rounds flags
 herdboard --json factory tep3                 # status, round and preset; --stop stops it
+herdboard --json factory tep3 --restart       # new run with the current plan and the same settings; keeps the worktree and agent
 herdboard --json plan tep3 --agent claude --model opus   # a planner asks the user questions, then writes plan.md
 herdboard --json review tep3                  # open the card's branch diff in Hunk, next to its agent
 herdboard --json details --open tep3          # reopen the card's details pane above its agent or planner
@@ -224,7 +225,9 @@ Errors are JSON on stdout: `{"error": {"code": "...", "message": "..."}}`. Exit 
 | `verification_plan_invalid` | The plan's `herdboard-verification` block is malformed; the message names the field. Nothing started. Tell the user the message. |
 | `unknown_preset` | No factory preset has that name. The message lists the presets. Use one of them, or ask the user. |
 | `factory_running` | A factory run of the card still runs, so `review --agent` or `merge` must wait. Tell the user. Do not stop the run unless they ask. |
-| `not_running` | The card has no factory run, so `factory <id>` has nothing to show or stop. Tell the user. |
+| `not_running` | The card has no factory run, so `factory <id>` has nothing to show, stop or restart. Tell the user. |
+| `no_worktree` | `factory <id> --restart` found no worktree for the card. Nothing changed. Tell the user to start the card again with `--factory`. |
+| `builder_folder_missing` | `factory <id> --restart` refused: the card's Claude or Codex agent started before herdboard granted it the card's factory folder. Nothing changed. Tell the user the manual steps in the message. |
 | `agent_edit_denied` | You are the card's agent, and the card text is the user's. Record the change with `log` instead. |
 | `linear_edit` | herdboard does not edit Linear issues. Tell the user to edit it in Linear. |
 | `confirmation_required` | `delete` needs `--yes`. `unarchive` needs it when the card's parent is archived too, because the parent comes back with it. Ask the user first, then run it with `--yes`. |

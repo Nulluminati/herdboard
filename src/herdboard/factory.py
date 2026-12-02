@@ -242,14 +242,23 @@ def update(ref, folder: Path, **changes) -> dict | None:
         return dict(state)
 
 
+def card_dir(key: str) -> Path:
+    """The folder of a card's factory runs. A Claude or Codex builder may write it, so a restarted run is in reach."""
+    return state_dir() / "factory" / safe_key(key)
+
+
 def new_state(key: str, run: FactoryRun, contract: verification.Contract, plan_text: str) -> dict:
-    """The state of a new factory run, with its folder created.
+    """The state of a new factory run, with its folder created in the card's factory folder.
 
     Every new run follows the evidence policy: it keeps the plan's contract, the plan's digest and a copy of
     the plan beside the run settings. A record without `verification` comes from before the policy."""
-    folder = state_dir() / "factory" / f"{safe_key(key)}-{time.strftime('%Y%m%d-%H%M%S')}"
+    name = f"{safe_key(key)}-{time.strftime('%Y%m%d-%H%M%S')}"
+    folder, number = card_dir(key) / name, 2
+    # A restart in the same second as the run before it gets its own folder.
+    while folder.exists():
+        folder, number = card_dir(key) / f"{name}-{number}", number + 1
     try:
-        folder.mkdir(parents=True, exist_ok=True)
+        folder.mkdir(parents=True)
         (folder / verification.EVIDENCE_DIR).mkdir(exist_ok=True)
     except OSError as error:
         raise FactoryError(f"{folder}: cannot create the factory folder: {error}", "io") from error
@@ -319,6 +328,21 @@ def stop(store, ref) -> dict:
         "rounds": state.get("rounds"),
         "preset": state.get("run", {}).get("name", "default"),
     }
+
+
+def end_for_restart(ref) -> dict | None:
+    """End the card's run before a restart: an active run is marked stopped and its reviewer panes close.
+
+    Its worker then ends at its next check. Unlike `stop`, it logs nothing. Returns the old state."""
+    state = factory_state(ref)
+    if state and state.get("status") in ACTIVE:
+        update(ref, Path(state["folder"]), status="stopped")
+        _close(state.get("panes") or [])
+    return state
+
+
+def restart_command(ref) -> str:
+    return f"herdboard factory {ref} --restart"
 
 
 def _close(panes) -> None:
@@ -537,10 +561,19 @@ def evidence_dir(state: dict) -> Path:
     return Path(state["folder"]) / verification.EVIDENCE_DIR
 
 
-def send_to_builder(store, ref, record, round_folder: Path, config_file: Path | None) -> None:
-    """Wait for the builder to be idle, then prompt it with the round. The card stays in its column.
+def restart_message(ref, brief: Path, evidence: Path, command: str) -> str:
+    """The kept builder's prompt after a restart. One line: Herdr rejects line breaks in agent arguments."""
+    return (
+        f"The plan of {ref} changed and its factory run restarted as {evidence.parent.name}. "
+        f"Read your new brief: {brief}. Continue the work against the new plan. "
+        "Run every check of its verification contract on your final commit, and write fresh evidence and "
+        f"{evidence / verification.REPORT_NAME} as the brief says. "
+        f"Commit, then run {command} --json move {ref} Review."
+    )
 
-    The builder can be busy with other work, so it gets the builder's wait, not a reviewer's."""
+
+def _wait_for_builder(record) -> None:
+    """Wait until the builder is idle or done. It can be busy with other work, so it gets the builder's wait."""
     timeout_ms = BUILDER_TIMEOUT_SECONDS * 1000
     result = start_module.command(
         [
@@ -559,6 +592,15 @@ def send_to_builder(store, ref, record, round_folder: Path, config_file: Path | 
     )
     if result.returncode:
         raise FactoryError(f"Waiting for the card's agent failed: {result.stderr or result.stdout}", "delivery_failed")
+
+
+def send_to_builder(store, ref, record, round_folder: Path, config_file: Path | None) -> None:
+    """Wait for the builder to be idle, then prompt it with the round. The card stays in its column.
+
+    A run that stopped or that a restart replaced during the wait sends nothing."""
+    _wait_for_builder(record)
+    if _cancelled(None, ref, Path(record["factory"]["folder"])) is not None:
+        return
     herdr(
         "agent",
         "prompt",
@@ -570,6 +612,47 @@ def send_to_builder(store, ref, record, round_folder: Path, config_file: Path | 
             evidence_dir(record["factory"]) if under_policy(record["factory"]) else None,
         ),
     )
+
+
+def prompt_restarted_builder(ref, folder: Path, record, config_file: Path | None) -> None:
+    """Give the builder that a restart kept the new brief, once it is idle.
+
+    A ready signal from before the prompt belongs to the old plan, so it is cleared."""
+    _wait_for_builder(record)
+    if _cancelled(None, ref, folder) is not None:
+        return
+    state = record["factory"]
+    herdr(
+        "agent",
+        "prompt",
+        record["pane_id"],
+        restart_message(
+            ref, Path(state["restart_brief"]), evidence_dir(state), start_module.herdboard_command(config_file)
+        ),
+    )
+    update(ref, folder, restart_brief=None, ready=False)
+
+
+def _note_plan_change(store, ref, folder: Path, state: dict) -> None:
+    """Log once that the plan changed during the run, with the command that restarts it."""
+    if not under_policy(state) or state.get("plan_change_logged"):
+        return
+    try:
+        text = attachments.plan_text(store.config, ref)
+    except HerdboardError:
+        return
+    if text is not None and verification.digest(text) == state["plan_digest"]:
+        return
+    update(ref, folder, plan_change_logged=True)
+    try:
+        activity.append(
+            store,
+            ref,
+            f"Factory: the plan changed during the run. Restart it with `{restart_command(ref)}`.",
+            "herdboard",
+        )
+    except HerdboardError as error:
+        print(f"herdboard: cannot log: {error}", file=sys.stderr)
 
 
 # The approver.
@@ -731,7 +814,7 @@ def _plan_changed(config, ref, state: dict) -> list[str]:
     if text is None or verification.digest(text) != state["plan_digest"]:
         return [
             "The plan changed after the factory started, so its contract no longer matches the run. "
-            f"Restart the factory of {ref} with the updated plan."
+            f"Restart the factory of {ref} with the updated plan: `{restart_command(ref)}`."
         ]
     return []
 
@@ -1001,6 +1084,7 @@ def wait(store, ref, folder: Path, writer=None, config_file: Path | None = None)
                     pass
                 return 1
             return _end(store, ref, folder, "stopped", reason, f"Factory of {ref} stopped")
+        _note_plan_change(store, ref, folder, record["factory"])
         builder = _builder_status(record)
         builder_seen = builder_seen or builder is not None
         # Herdr can take a moment to detect a new agent, or the agent waits at a folder trust prompt.
@@ -1009,6 +1093,14 @@ def wait(store, ref, folder: Path, writer=None, config_file: Path | None = None)
             return _end(
                 store, ref, folder, "stopped", "Factory stopped: the card's agent is gone.", f"Factory of {ref} stopped"
             )
+        if record["factory"].get("restart_brief"):
+            try:
+                prompt_restarted_builder(ref, folder, record, config_file)
+            except (HerdboardError, OSError, subprocess.TimeoutExpired) as error:
+                print(f"herdboard: {error}", file=sys.stderr)
+                return _end(store, ref, folder, "stopped", f"Factory stopped: {error}", f"Factory of {ref} failed")
+            waited_since = time.monotonic()
+            continue
         if not record["factory"].get("ready") or builder not in ("idle", "done"):
             if time.monotonic() - waited_since >= BUILDER_TIMEOUT_SECONDS:
                 return _end(

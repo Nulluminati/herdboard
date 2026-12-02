@@ -267,9 +267,15 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("ref")
     sub.add_argument("--folder", type=Path, required=True)
 
-    sub = command("factory", "show or stop a card's factory run")
+    sub = command("factory", "show, stop or restart a card's factory run")
     sub.add_argument("ref")
-    sub.add_argument("--stop", action="store_true", help="stop the run and close its reviewers")
+    action = sub.add_mutually_exclusive_group()
+    action.add_argument("--stop", action="store_true", help="stop the run and close its reviewers")
+    action.add_argument(
+        "--restart",
+        action="store_true",
+        help="restart the run with the card's current plan and the same settings; the worktree and agent stay",
+    )
 
     sub = command(
         "plan",
@@ -1293,6 +1299,15 @@ def _cmd_factory(ctx: _Context) -> dict:
     ref = ctx.args.ref.upper() if LINEAR_REF.match(ctx.args.ref) else ctx.store.show(ctx.args.ref).ref
     if ctx.args.stop:
         return factory.stop(ctx.store, ref)
+    if ctx.args.restart:
+        starter = Starter(
+            ctx.store,
+            ctx.directory,
+            writer=ctx.writer if LINEAR_REF.match(ref) else None,
+            ask_state=ctx.ask(),
+            config_file=config_path(ctx.args.config),
+        )
+        return {**starter.restart_factory(ref), "restarted": True}
     state = factory.summary(factory.factory_state(ref))
     if state is None:
         raise factory.FactoryError(f"{ref} has no factory run", "not_running")
@@ -2177,8 +2192,9 @@ def _render(command: str, result: dict, as_json: bool, action: str | None = None
         if as_json:
             _emit_json(result)
         else:
+            status = "restarted" if result.get("restarted") else result["status"]
             print(
-                f"{result['ref']}: factory {result['status']}, round {result['round']} of {result['rounds']}, "
+                f"{result['ref']}: factory {status}, round {result['round']} of {result['rounds']}, "
                 f"preset {result['preset']}"
             )
         return

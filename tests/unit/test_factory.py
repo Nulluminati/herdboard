@@ -415,7 +415,9 @@ class StartFactoryTests(FactoryTestCase):
     def test_the_builder_gets_the_factory_rule_and_the_factory_folder(self):
         self.start_factory()
         call = next(c for c in self.calls("agent", "start") if c[2] == f"hb-{self.card.ref.lower()}")
-        self.assertEqual(call[-2:], ["--add-dir", str(self.folder)])
+        # The card's factory folder holds every run of the card, so a restarted run is in reach too.
+        self.assertEqual(call[-2:], ["--add-dir", str(factory.card_dir(self.card.ref))])
+        self.assertEqual(self.record()["factory_dir"], str(factory.card_dir(self.card.ref)))
         brief = Path(re.search(r"(/\S+\.md)", " ".join(call)).group(1)).read_text()
         self.assertIn("This card runs as a factory.", brief)
 
@@ -429,12 +431,47 @@ class StartFactoryTests(FactoryTestCase):
                 record["factory"]["status"] = status
                 self.starter.launch_agent(self.card, record, "claude", None, None, None, lambda: None)
                 call = [c for c in self.calls("agent", "start") if c[2] == f"hb-{self.card.ref.lower()}"][-1]
-                self.assertEqual(call[-2:], ["--add-dir", str(self.folder)])
+                self.assertEqual(call[-2:], ["--add-dir", str(factory.card_dir(self.card.ref))])
 
     def test_a_codex_builder_may_write_the_factory_folder(self):
         self.start_factory(agent="codex")
         call = next(c for c in self.calls("agent", "start") if c[2] == f"hb-{self.card.ref.lower()}")
-        self.assertIn(str(self.folder), call[call.index("--add-dir") + 1])
+        self.assertEqual(call[call.index("--add-dir") + 1], str(factory.card_dir(self.card.ref)))
+        self.assertEqual(self.record()["factory_dir"], str(factory.card_dir(self.card.ref)))
+
+    def test_a_pi_builder_gets_no_factory_folder(self):
+        self.start_factory(agent="pi")
+        call = next(c for c in self.calls("agent", "start") if c[2] == f"hb-{self.card.ref.lower()}")
+        self.assertNotIn("--add-dir", call)
+        self.assertNotIn("factory_dir", self.record())
+
+    def test_new_runs_use_the_per_card_folder(self):
+        self.start_factory()
+        first = self.folder
+        self.assertEqual(first.parent, factory.card_dir(self.card.ref))
+        self.assertEqual(factory.card_dir(self.card.ref), start.state_dir() / "factory" / self.card.ref)
+        self.assertTrue(first.name.startswith(f"{self.card.ref}-"))
+        # Two runs in the same second get two folders.
+        second = Path(
+            factory.new_state(
+                self.card.ref,
+                factory.record_run(self.config, self.record()),
+                *verification.check_plan(self.config, self.card.ref),
+            )["folder"]
+        )
+        self.assertNotEqual(first, second)
+        self.assertEqual(second.parent, first.parent)
+
+    def test_a_builder_of_a_run_in_the_old_flat_folder_gets_only_that_folder(self):
+        self.start_factory()
+        record = self.record()
+        old = start.state_dir() / "factory" / f"{self.card.ref}-20260101-000000"
+        old.mkdir(parents=True)
+        record["factory"]["folder"] = str(old)
+        self.starter.launch_agent(self.card, record, "claude", None, None, None, lambda: None)
+        call = [c for c in self.calls("agent", "start") if c[2] == f"hb-{self.card.ref.lower()}"][-1]
+        self.assertEqual(call[-2:], ["--add-dir", str(old)])
+        self.assertEqual(record["factory_dir"], str(old))
 
     def test_refusals(self):
         for options, code in (
@@ -1149,6 +1186,184 @@ class GateTests(FactoryTestCase):
         self.assertIn("It does not prove that you ran a command", brief)
 
 
+class RestartTests(FactoryTestCase):
+    """`factory <id> --restart`: a new run with the card's current plan and the same settings."""
+
+    def setUp(self):
+        super().setUp()
+        self.write_plan(verified_plan(lenses="code"))
+
+    def change_plan(self):
+        self.write_plan(verified_plan(lenses="code, ux"))
+
+    def restart(self):
+        return self.starter.restart_factory(self.card.ref)
+
+    def builder_starts(self):
+        return [c for c in self.calls("agent", "start") if c[2] == f"hb-{self.card.ref.lower()}"]
+
+    def test_restart_replaces_an_active_run_and_keeps_the_builder(self):
+        run = dataclasses.replace(factory.default_run(self.config), name="cheap", rounds=2)
+        self.start_factory(factory_run=run)
+        self.commit(self.worktree, "a.txt", "a\n", "feat: a")
+        head = self.git(self.worktree, "rev-parse", "HEAD")
+        old = self.folder
+        factory.update(self.card.ref, old, status="reviewing", round=1, panes=["w9:p5"])
+        self.change_plan()
+        starts = len(self.builder_starts())
+        result = self.restart()
+        state = self.state()
+        new = Path(state["folder"])
+        self.assertNotEqual(new, old)
+        self.assertEqual(new.parent, factory.card_dir(self.card.ref))
+        self.assertTrue((new / "evidence").is_dir())
+        self.assertEqual(state["plan_digest"], verification.digest(verified_plan(lenses="code, ux")))
+        self.assertEqual((new / "plan.md").read_text(), verified_plan(lenses="code, ux"))
+        self.assertEqual((state["round"], state["status"], state["rounds"]), (0, "building", 2))
+        self.assertEqual(state["run"], run.to_dict())
+        self.assertEqual(
+            (result["ref"], result["round"], result["rounds"], result["preset"]), (self.card.ref, 0, 2, "cheap")
+        )
+        # The old run's reviewers close, and its folder stays as history.
+        self.assertIn(["pane", "close", "w9:p5"], self.calls("pane", "close"))
+        self.assertTrue(old.is_dir())
+        # A new worker drives the new run; the builder keeps running and gets the new brief from it.
+        self.assertEqual(self.workers[-1][0], ["factory-wait", self.card.ref, "--folder", str(new)])
+        self.assertEqual(len(self.builder_starts()), starts)
+        brief = Path(state["restart_brief"])
+        self.assertIn(str(new / "evidence"), brief.read_text())
+        self.assertEqual(self.git(self.worktree, "rev-parse", "HEAD"), head)
+        self.assertIn(
+            f"Factory restarted with the changed plan: run {old.name} stopped, run {new.name} started (preset cheap).",
+            self.log(),
+        )
+        # The old worker ends at its next check: a newer run replaced it.
+        self.assertEqual(factory.wait(self.store, self.card.ref, old), 1)
+
+    def test_restart_after_the_run_ended(self):
+        self.start_factory()
+        old = self.folder
+        factory.update(self.card.ref, old, status="done")
+        self.store.move(self.card.ref, "Review")
+        self.change_plan()
+        self.restart()
+        self.assertEqual(self.state()["status"], "building")
+        self.assertEqual(self.store.show(self.card.ref).column, "In progress")
+        new = Path(self.state()["folder"])
+        self.assertIn(
+            f"Factory restarted with the changed plan: run {new.name} started (preset default); "
+            f"the last run was {old.name}.",
+            self.log(),
+        )
+
+    def test_restart_starts_a_builder_when_it_is_gone(self):
+        self.start_factory()
+        factory.update(self.card.ref, self.folder, status="stopped")
+        self.fake.agent = False
+        starts = len(self.builder_starts())
+        self.restart()
+        calls = self.builder_starts()
+        self.assertEqual(len(calls), starts + 1)
+        self.assertEqual(calls[-1][-2:], ["--add-dir", str(factory.card_dir(self.card.ref))])
+        self.assertNotIn("restart_brief", self.state())
+        new = Path(self.state()["folder"])
+        brief = Path(re.search(r"(/\S+\.md)", " ".join(calls[-1])).group(1)).read_text()
+        self.assertIn(str(new / "evidence"), brief)
+
+    def test_restart_refusals(self):
+        with self.assertRaises(factory.FactoryError) as raised:
+            self.restart()
+        self.assertEqual(raised.exception.code, "not_running")
+        self.start_factory()
+        before = self.state()
+        for plan_text, code in (
+            ("# Plan\n", "verification_plan_required"),
+            (verified_plan(contract(workflow="research")), "verification_plan_invalid"),
+        ):
+            with self.subTest(code=code):
+                self.write_plan(plan_text)
+                with self.assertRaises(verification.VerificationError) as raised:
+                    self.restart()
+                self.assertEqual(raised.exception.code, code)
+                self.assertEqual(self.state(), before)
+        self.change_plan()
+        # A Claude builder launched before the per-card folder cannot write the new run's folder.
+        records = self.records()
+        records[self.card.ref].pop("factory_dir")
+        start._write(start.state_dir() / "starts.json", records)
+        with self.assertRaises(start.StartError) as raised:
+            self.restart()
+        self.assertEqual(raised.exception.code, "builder_folder_missing")
+        self.assertIn(f"herdboard factory {self.card.ref} --stop", str(raised.exception))
+        self.assertIn(f"herdboard start {self.card.ref} --factory", str(raised.exception))
+        self.assertEqual(self.state(), before)
+        # A pi builder has no folder grant to check.
+        records[self.card.ref]["agent"] = "pi"
+        start._write(start.state_dir() / "starts.json", records)
+        self.restart()
+        self.assertNotEqual(self.state()["folder"], before["folder"])
+        # A removed worktree has nothing to build on.
+        before = self.state()
+        self.git(self.repo, "worktree", "remove", "--force", str(self.worktree))
+        with self.assertRaises(start.StartError) as raised:
+            self.restart()
+        self.assertEqual(raised.exception.code, "no_worktree")
+        self.assertEqual(self.state(), before)
+
+    def test_the_worker_prompts_a_kept_builder_once_with_the_new_brief(self):
+        self.start_factory()
+        self.change_plan()
+        self.restart()
+        folder = Path(self.state()["folder"])
+        brief = self.state()["restart_brief"]
+        # A ready signal from before the prompt does not start a round.
+        self.ready()
+        self.fake.builder_status = ["idle", "idle", "idle", None]
+        with contextlib.redirect_stderr(io.StringIO()):
+            factory.wait(self.store, self.card.ref, folder)
+        self.assertEqual(len(self.fake.prompts), 1)
+        prompt = self.fake.prompts[0]
+        self.assertIn(brief, prompt)
+        self.assertIn(str(folder / "evidence"), prompt)
+        self.assertIn(f"move {self.card.ref} Review", prompt)
+        self.assertNotIn("\n", prompt)
+        self.assertEqual(len(self.calls("agent", "wait")), 1)
+        self.assertIsNone(self.state().get("restart_brief"))
+        self.assertEqual(self.lens_starts(), [])
+
+    def test_an_old_worker_does_not_prompt_after_a_restart(self):
+        self.start_factory()
+        old_record = self.record()
+        self.change_plan()
+        self.restart()
+        factory.send_to_builder(self.store, self.card.ref, old_record, self.folder / "round-1", None)
+        self.assertEqual(self.fake.prompts, [])
+
+    def test_the_worker_logs_a_plan_change_once(self):
+        self.start_factory()
+        self.change_plan()
+        self.fake.builder_status = ["working"] * 5 + [None]
+        with contextlib.redirect_stderr(io.StringIO()):
+            factory.wait(self.store, self.card.ref, self.folder)
+        hint = (
+            f"Factory: the plan changed during the run. Restart it with `herdboard factory {self.card.ref} --restart`."
+        )
+        self.assertEqual(self.log().count(hint), 1)
+        self.assertTrue(self.state()["plan_change_logged"])
+
+    def test_a_changed_plan_verdict_names_the_restart_command(self):
+        self.start_factory()
+        self.change_plan()
+        reasons = factory._plan_changed(self.config, self.card.ref, self.state())
+        self.assertIn(f"herdboard factory {self.card.ref} --restart", reasons[0])
+
+    def test_the_brief_names_the_restart_command(self):
+        self.start_factory()
+        call = self.builder_starts()[0]
+        brief = Path(re.search(r"(/\S+\.md)", " ".join(call)).group(1)).read_text()
+        self.assertIn(f"herdboard factory {self.card.ref} --restart", brief)
+
+
 class PresetGateTests(FactoryTestCase):
     def test_a_run_without_the_code_lens_still_needs_evidence(self):
         run = dataclasses.replace(factory.default_run(self.config), name="secure", lenses_on=("security",))
@@ -1319,6 +1534,31 @@ class FactoryCliTests(CliTestCase):
         out, _ = self.run_cli("factory", self.ref, "--stop", directory=self.repo)
         self.assertEqual(out, f"{self.ref}: factory stopped, round 1 of 3, preset default\n")
 
+    def test_factory_restart_prints_the_new_run(self):
+        result = {
+            "ref": self.ref,
+            "round": 0,
+            "rounds": 3,
+            "status": "building",
+            "lenses": [],
+            "folder": "/f",
+            "preset": "cheap",
+        }
+        with patch.object(start.Starter, "restart_factory", return_value=result) as restarted:
+            out, _ = self.run_cli("factory", self.ref, "--restart", directory=self.repo)
+        restarted.assert_called_once_with(self.ref)
+        self.assertEqual(out, f"{self.ref}: factory restarted, round 0 of 3, preset cheap\n")
+        with patch.object(start.Starter, "restart_factory", return_value=result):
+            self.assertEqual(self.run_json("factory", self.ref, "--restart", directory=self.repo)["preset"], "cheap")
+
+    def test_factory_restart_errors_keep_their_codes(self):
+        result = self.run_json("factory", self.ref, "--restart", directory=self.repo, expect=1)
+        self.assertEqual(result["error"]["code"], "not_running")
+
+    def test_factory_restart_and_stop_together_is_a_usage_error(self):
+        result = self.run_json("factory", self.ref, "--restart", "--stop", directory=self.repo, expect=1)
+        self.assertEqual(result["error"]["code"], "usage")
+
     def test_factory_stop_json_has_the_preset(self):
         self.write_state()
         result = self.run_json("factory", self.ref, "--stop", directory=self.repo)
@@ -1369,6 +1609,27 @@ class LinearFactoryTests(FactoryTestCase):
         self.assertEqual(code, 0, errors.getvalue())
         self.assertEqual(self.writer.move.call_args_list, [call("ENG-7", "Review", ask=refuse)])
         self.assertIn("Factory done: approve.", [e["message"] for e in activity.read(self.config, "ENG-7")])
+
+    def test_a_restart_moves_the_issue_with_the_writer(self):
+        self.enterContext(
+            patch.object(
+                start,
+                "fetch_linear_card",
+                return_value=dataclasses.replace(self.card, ref="ENG-7", source="linear", column="Review"),
+            )
+        )
+        factory.update("ENG-7", self.folder, status="done")
+        # The builder's folder grant follows the record's key, the issue's ID.
+        records = json.loads((start.state_dir() / "starts.json").read_text())
+        records["issue-uuid"]["factory_dir"] = str(factory.card_dir("issue-uuid"))
+        start._write(start.state_dir() / "starts.json", records)
+        starter = start.Starter(self.store, self.repo, writer=self.writer)
+        result = starter.restart_factory("ENG-7")
+        self.assertEqual(result["ref"], "ENG-7")
+        self.assertEqual(self.writer.move.call_args_list, [call("ENG-7", "In progress", ask=refuse)])
+        self.assertEqual(
+            json.loads((start.state_dir() / "starts.json").read_text())["issue-uuid"]["factory"]["status"], "building"
+        )
 
     def test_a_failed_move_is_logged_and_the_verdict_stays(self):
         self.writer.move.side_effect = HerdboardError("Team ENG has no workflow state for column 'Review'")

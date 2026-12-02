@@ -72,6 +72,9 @@ class StartBoardTests(PilotTestCase):
             }
         )
         self.go = Mock(return_value={"ref": self.card.ref, "workspace_id": "w1"})
+        self.restart = Mock(
+            return_value={"ref": self.card.ref, "round": 0, "rounds": 3, "status": "building", "preset": "cheap"}
+        )
         self.callback = Mock(
             return_value={
                 "ref": self.card.ref,
@@ -102,10 +105,22 @@ class StartBoardTests(PilotTestCase):
             agent_review_card=self.agent_review,
             plan_card=self.plan,
             go_card=self.go,
+            restart_factory_card=self.restart,
             config_file=self.config_file,
         )
         app.animation_level = "none"
         return app
+
+    def write_factory_record(self):
+        """A start record with a finished factory run of the card, from a preset."""
+        from dataclasses import replace
+
+        from herdboard import factory, start
+
+        run = replace(factory.default_run(self.store.config), name="cheap", rounds=2)
+        state = {"run": run.to_dict(), "rounds": 2, "round": 1, "status": "done", "folder": str(self.root / "run")}
+        start._write(start.state_dir() / "starts.json", {self.card.ref: {"ref": self.card.ref, "factory": state}})
+        return run
 
     async def test_default_and_agent_dialog(self):
         app = self.app()
@@ -140,6 +155,54 @@ class StartBoardTests(PilotTestCase):
             self.callback.assert_called_with(
                 self.card.ref, "claude", factory_run=factory.default_run(self.store.config)
             )
+
+    async def test_factory_key_on_a_factory_card_opens_the_restart_dialog(self):
+        from textual.widgets import Static
+
+        from herdboard.board import FactoryPresetScreen, FactoryRestartScreen
+
+        run = self.write_factory_record()
+        app = self.app()
+        async with app.run_test(size=(110, 50)) as pilot:
+            await pilot.press("F")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, FactoryRestartScreen)
+            summary = str(app.screen.query_one("#factory-summary", Static).render())
+            self.assertEqual(summary, FactoryPresetScreen.run_summary(run))
+            await pilot.press("escape")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            self.restart.assert_not_called()
+            await pilot.press("F", "enter")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+        self.restart.assert_called_once_with(self.card.ref)
+
+    async def test_restart_dialog_shows_a_plan_error_and_stays_open(self):
+        from textual.widgets import Static
+
+        from herdboard.board import FactoryRestartScreen
+
+        self.write_factory_record()
+        self.write_plan("# Plan\n")
+        app = self.app()
+        async with app.run_test(size=(110, 50)) as pilot:
+            await pilot.press("F", "enter")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, FactoryRestartScreen)
+            error = str(app.screen.query_one("#factory-restart-error", Static).render())
+            self.assertIn("herdboard-verification", error)
+        self.restart.assert_not_called()
+
+    async def test_factory_key_without_a_factory_record_opens_the_presets(self):
+        from herdboard.board import FactoryPresetScreen
+
+        app = self.app()
+        async with app.run_test() as pilot:
+            await pilot.press("F")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, FactoryPresetScreen)
+        self.restart.assert_not_called()
 
     async def test_factory_dialogs_refuse_a_plan_without_a_contract(self):
         from dataclasses import replace

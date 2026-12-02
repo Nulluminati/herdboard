@@ -89,7 +89,8 @@ def evidence_text(evidence: dict, command: str, ref: str) -> list[str]:
         "- herdboard checks that the report is complete, current and consistent. It does not prove that you ran "
         "a command, so record exactly what happened.",
         f'- When the plan must change, stop and log why: `{command} --json log {ref} "..."`. A changed plan '
-        "stops approval: the user restarts the factory with the new plan.",
+        f"stops approval: the user restarts the factory with the new plan (`herdboard factory {ref} --restart`), "
+        "and you then get a new brief.",
         "",
     ]
 

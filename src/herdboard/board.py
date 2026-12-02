@@ -1806,6 +1806,30 @@ class FactoryPresetScreen(ModalBase):
         )
 
 
+class FactoryRestartScreen(ModalBase):
+    """Confirm a restart of a card's factory run, with the current plan and the run's own settings."""
+
+    BINDINGS = [Binding("enter", "restart", "Restart")]
+
+    def __init__(self, ref: str, config, run: FactoryRun):
+        super().__init__()
+        self.ref, self.config, self.run = ref, config, run
+
+    def compose(self) -> ComposeResult:
+        with self.dialog("enter: restart · escape: cancel", classes="dialog factory-dialog"):
+            yield Label(f"Restart {self.ref} as a factory")
+            yield Label("With the current plan. The worktree, branch and commits stay.", classes="dim")
+            yield Static(FactoryPresetScreen.run_summary(self.run), id="factory-summary", markup=False)
+            yield Static("", id="factory-restart-error", classes="error", markup=False)
+
+    def action_restart(self) -> None:
+        problem = factory_plan_error(self.config, self.ref)
+        if problem:
+            self.query_one("#factory-restart-error", Static).update(problem)
+            return
+        self.dismiss(True)
+
+
 class FactoryCustomScreen(ModalBase):
     """Edit every role without changing the defaults for later starts."""
 
@@ -2392,6 +2416,7 @@ MENU_ENTRIES = [
     ("start", "s", "Start"),
     ("choose_agent", "S", "Choose agent"),
     ("factory_start", "F", "Start as factory"),
+    ("factory_restart", "F", "Restart factory"),
     ("go", "g", "Go to workspace"),
     ("review", "R", "Review"),
     ("plan", "P", "Plan"),
@@ -2450,7 +2475,7 @@ def card_actions(card: CardView) -> list[tuple[str, str]]:
             wanted.add("done")
         if card.worktree:
             # `start` stays: it resumes a start that has steps left.
-            wanted |= {"go", "review", "merge", "finish", "start"}
+            wanted |= {"go", "review", "merge", "finish", "start", "factory_restart"}
         else:
             wanted |= {"start", "choose_agent", "factory_start", "plan"}
             if todo:
@@ -5641,6 +5666,7 @@ class HerdboardApp(App):
         merge_card: Callable[[str], dict] | None = None,
         finish_card: Callable[[str], dict] | None = None,
         go_card: Callable[[str], dict] | None = None,
+        restart_factory_card: Callable[[str], dict] | None = None,
         directory: Path | None = None,
         init_board: Callable[[], Path] | None = None,
         config_file: Path | None = None,
@@ -5680,6 +5706,7 @@ class HerdboardApp(App):
         self.merge_card = merge_card
         self.finish_card = finish_card
         self.go_card = go_card
+        self.restart_factory_card = restart_factory_card
         self.directory = directory or Path.cwd()
         # The pull request list's calls into `pr_reviews`; `open_prs` opens the board on that list.
         self.pr_service = pr_service or PullRequestService(self.directory)
@@ -6149,7 +6176,9 @@ class HerdboardApp(App):
             return False
         if name in ("move", "shift"):
             return not card.archived and (name == "move" or card.source != "linear")
-        return name in {menu_action for _label, menu_action in card_actions(card)}
+        actions = {menu_action for _label, menu_action in card_actions(card)}
+        # `F` restarts the factory run of a card with a worktree.
+        return name in actions or (name == "factory_start" and "factory_restart" in actions)
 
     def action_column(self, step: int) -> None:
         if self.columns:
@@ -7167,12 +7196,65 @@ class HerdboardApp(App):
         if card is None:
             return
         ref = card.ref
+        try:
+            has_run = factory.factory_state(ref) is not None
+        except HerdboardError as error:
+            self.notify(str(error), severity="error")
+            return
+        if has_run:
+            self.action_factory_restart()
+            return
 
         def chosen(run):
             if run is not None:
                 self._start_card(ref, run.builder.agent, factory_run=run)
 
         self.push_screen(FactoryPresetScreen(ref, self.store.config, self.config_file), chosen)
+
+    def action_factory_restart(self) -> None:
+        card = self.current_card()
+        if card is None:
+            return
+        ref = card.ref
+        try:
+            found = start_module.find_record(ref)
+        except HerdboardError as error:
+            self.notify(str(error), severity="error")
+            return
+        if found is None or not found[1].get("factory"):
+            self.notify(f"{ref} has no factory run to restart.", severity="warning")
+            return
+        try:
+            run = factory.record_run(self.store.config, found[1])
+        except (HerdboardError, KeyError, TypeError, ValueError) as error:
+            self.notify(f"The factory run of {ref} has unreadable settings: {error}", severity="error")
+            return
+
+        def restart():
+            if self.restart_factory_card:
+                return self.restart_factory_card(ref)
+            starter = Starter(
+                self.store,
+                self.directory,
+                writer=self.linear_writer,
+                ask_state=self.ask_state,
+                config_file=self.config_file,
+            )
+            return starter.restart_factory(ref)
+
+        def chosen(answer) -> None:
+            if answer:
+                self._card_action(
+                    ref,
+                    "restarting",
+                    restart,
+                    lambda result: (
+                        f"Restarted the factory of {result['ref']}: round 0 of {result['rounds']}, "
+                        f"preset {result['preset']}"
+                    ),
+                )
+
+        self.push_screen(FactoryRestartScreen(ref, self.store.config, run), chosen)
 
     def _chosen_agent(self, ref: str, agent: str | None) -> None:
         if agent is None:

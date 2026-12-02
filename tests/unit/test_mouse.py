@@ -33,7 +33,20 @@ class CardActionTests(MouseTestCase):
     def test_a_todo_with_a_worktree(self):
         self.assertEqual(
             self.actions(self.first, worktree=True),
-            ["detail", "done", "edit", "move_board", "delete", "start", "go", "review", "parent", "merge", "finish"],
+            [
+                "detail",
+                "done",
+                "edit",
+                "move_board",
+                "delete",
+                "start",
+                "factory_restart",
+                "go",
+                "review",
+                "parent",
+                "merge",
+                "finish",
+            ],
         )
 
     def test_a_linear_card(self):
@@ -43,7 +56,7 @@ class CardActionTests(MouseTestCase):
         )
         self.assertEqual(
             self.actions(self.first, source="linear", ref="ENG-1", worktree=True),
-            ["detail", "done", "start", "go", "review", "merge", "finish"],
+            ["detail", "done", "start", "factory_restart", "go", "review", "merge", "finish"],
         )
 
     def test_an_archived_todo(self):
@@ -58,7 +71,7 @@ class CardActionTests(MouseTestCase):
         self.assertIn("finish", actions)
         self.assertEqual(
             self.actions(self.first, source="linear", ref="ENG-1", checked=True, worktree=True, worktree_left=True),
-            ["detail", "start", "go", "review", "merge", "finish"],
+            ["detail", "start", "factory_restart", "go", "review", "merge", "finish"],
         )
 
     def test_labels_show_the_key(self):

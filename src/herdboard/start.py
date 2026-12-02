@@ -1192,19 +1192,14 @@ class Starter:
             raise StartError(f"Unexpected Herdr worktree result: {result}", "herdr_error") from error
         return {"workspace_id": workspace, "pane_id": pane, "worktree_path": worktree}
 
-    def launch_agent(self, card, record, agent, model, thinking, lock_key, persist, linear=False, note=None, log=()):
-        """Start an agent in the record's pane, with a brief file for the card."""
-        name = "hb-" + card.ref.lower()
+    def _write_agent_brief(self, card, record, lock_key, note=None, log=()) -> Path:
+        """Write the card's agent brief, with the factory rules and evidence folder of an active run."""
         # The factory module imports this one.
         from .factory import ACTIVE as FACTORY_ACTIVE
 
         running = record.get("factory") or {}
-        # A factory run's agent writes its answers to the review rounds in the factory folder,
-        # so an agent restarted at any point of the run gets it.
         factory_folder = running.get("folder") if running.get("status") in FACTORY_ACTIVE else None
-        # Herdr rejects line breaks in agent arguments, so the details
-        # go to a brief file and the message is one line that names it.
-        brief = write_brief(
+        return write_brief(
             lock_key,
             brief_text(
                 card,
@@ -1232,21 +1227,46 @@ class Starter:
                 ),
             ),
         )
+
+    def launch_agent(self, card, record, agent, model, thinking, lock_key, persist, linear=False, note=None, log=()):
+        """Start an agent in the record's pane, with a brief file for the card."""
+        name = "hb-" + card.ref.lower()
+        # The factory module imports this one.
+        from .factory import ACTIVE as FACTORY_ACTIVE
+
+        running = record.get("factory") or {}
+        # A factory run's agent writes its answers to the review rounds in the factory folder,
+        # so an agent restarted at any point of the run gets it.
+        factory_folder = running.get("folder") if running.get("status") in FACTORY_ACTIVE else None
+        granted = None
+        if factory_folder is not None:
+            parent = Path(factory_folder).parent
+            # The card's factory folder holds its later runs too, so a kept builder can write a restarted run.
+            # A run from before per-card folders sits in the shared factory folder: only the run is granted.
+            granted = str(parent) if parent != state_dir() / "factory" else factory_folder
+        # Herdr rejects line breaks in agent arguments, so the details
+        # go to a brief file and the message is one line that names it.
+        brief = self._write_agent_brief(card, record, lock_key, note=note, log=log)
         message = agent_message(card, brief)
         record["agent_name"] = name
         record["agent"] = agent
         # The details pane shows them; None is the agent's own default.
         record["model"] = model
         record["thinking"] = thinking
+        # The folder that Claude's or Codex's `--add-dir` names; a restart checks it.
+        if granted is not None and agent in ("claude", "codex"):
+            record["factory_dir"] = granted
+        else:
+            record.pop("factory_dir", None)
         # Record intent before Herdr can return an unknown startup result.
         persist()
         args = agent_arguments(agent, message, model, thinking)
         if agent == "pi":
             args = [*pi_work_options(self.store, card.ref), *args]
         if agent == "codex":
-            args = [*codex_auto_review_options(), *(["--add-dir", factory_folder] if factory_folder else []), *args]
-        elif agent == "claude" and factory_folder:
-            args = [*args, "--add-dir", factory_folder]
+            args = [*codex_auto_review_options(), *(["--add-dir", granted] if granted else []), *args]
+        elif agent == "claude" and granted:
+            args = [*args, "--add-dir", granted]
         export_config(record["pane_id"], self.config_file)
         herdr(
             "agent",
@@ -1289,6 +1309,101 @@ class Starter:
             f"{state['rounds']} round{'' if state['rounds'] == 1 else 's'})",
             "herdboard",
         )
+
+    def restart_factory(self, ref):
+        """`factory <id> --restart`: start a new factory run with the card's current plan and the same settings.
+
+        The worktree, the branch, the commits and a live builder stay. An active run stops first. A live builder
+        gets the new brief from the new worker; a builder that is gone starts again in the card's pane."""
+        # The factory module imports this one.
+        from . import factory as factory_module
+
+        issue = bool(LINEAR_REF.match(ref))
+        card = fetch_linear_card(self.writer, self.config, ref.upper()) if issue else self.store.show(ref)
+        found = find_record(card.ref)
+        if found is None or not found[1].get("factory"):
+            raise factory_module.FactoryError(
+                f"{card.ref} has no factory run to restart. Start one with `herdboard start {card.ref} --factory`.",
+                "not_running",
+            )
+        lock_key = safe_key(found[0])
+        with _lock(".start-" + lock_key + ".lock"):
+            key, record = find_record(card.ref)
+            verified = verification.check_plan(self.config, card.ref)
+            worktree = record.get("worktree_path")
+            if not worktree or not Path(worktree).exists():
+                raise StartError(
+                    f"{card.ref} has no worktree, so the factory has no work to continue. "
+                    f"Start it again with `herdboard start {card.ref} --factory`.",
+                    "no_worktree",
+                )
+            run = factory_module.record_run(self.config, record)
+            live = agent_live(record)
+            if (
+                live
+                and record.get("agent") in ("claude", "codex")
+                and record.get("factory_dir") != str(factory_module.card_dir(key))
+            ):
+                preset = f" --preset {run.name}" if run.name in self.config.factory_presets else ""
+                raise StartError(
+                    f"The agent of {card.ref} cannot write the card's factory folder: it started before herdboard "
+                    f"granted that folder. Restart by hand: run `herdboard factory {card.ref} --stop`, exit the agent "
+                    f"in its pane, then run `herdboard start {card.ref} --factory{preset}`.",
+                    "builder_folder_missing",
+                )
+            old = factory_module.end_for_restart(card.ref) or record["factory"]
+            key, record = find_record(card.ref)
+            record["factory"] = factory_module.new_state(key, run, *verified)
+            state_path = state_dir() / "starts.json"
+
+            def persist():
+                with _lock(wait=2):
+                    records = _read(state_path)
+                    records[key] = record
+                    _write(state_path, records)
+
+            try:
+                persist()
+                column = self.config.start_column
+                if card.column.casefold() != column.casefold():
+                    if issue:
+                        self.writer.move(card.ref, column, ask=self.ask_state)
+                    else:
+                        card_changed(self.store.move(card.ref, column))
+                card = replace(card, column=column)
+                if live:
+                    brief = self._write_agent_brief(card, record, lock_key)
+                    record["factory"]["restart_brief"] = str(brief)
+                    persist()
+                else:
+                    # The workspace may be closed: it opens again, as a start opens it.
+                    record.update(self._workspace(Path(record["checkout"]), record["branch"], record, focus=False))
+                    model, thinking = run.builder.model, run.builder.thinking
+                    if run.builder.agent == "pi":
+                        model = agent_model(self.config, model)
+                        thinking = thinking_level(self.config, model, thinking)
+                    self.launch_agent(card, record, run.builder.agent, model, thinking, lock_key, persist, linear=issue)
+                    persist()
+                new = Path(record["factory"]["folder"]).name
+                previous = Path(old["folder"]).name
+                if old.get("status") in factory_module.ACTIVE:
+                    message = f"run {previous} stopped, run {new} started (preset {run.name})."
+                else:
+                    message = f"run {new} started (preset {run.name}); the last run was {previous}."
+                activity_append(
+                    self.store, card.ref, f"Factory restarted with the changed plan: {message}", "herdboard"
+                )
+                self._start_factory_worker(card.ref, record["factory"])
+            except HerdboardError:
+                if record["factory"]["status"] != "stopped":
+                    # A run without its worker must not block the next start.
+                    record["factory"]["status"] = "stopped"
+                    try:
+                        persist()
+                    except HerdboardError:
+                        pass
+                raise
+            return {"ref": card.ref, **factory_module.summary(record["factory"])}
 
     def _repoless_workspace(self, ref, folder, record, focus=True):
         """Open the card folder as a Herdr workspace, reusing the open one that the record names."""

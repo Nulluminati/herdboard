@@ -7,7 +7,7 @@ Each role gets the same permissions in Claude, pi and Codex. The work agent and 
 | Work agent (`start`) | `--permission-mode auto` | Approval Mode with `--approval-reject block`: Jev rejects go back to the agent, uncertain commands ask | `workspace-write` with network, approvals `on-request` with auto-review, `web_search="live"` |
 | Planner (`plan`) | as the work agent, plus `--add-dir` for the attachments folder | as the work agent, with all its tools | as the work agent, plus `--add-dir` for the attachments folder |
 | Card reviewer (`review --agent`) | sandbox, writes the review folder, browser | sandbox, writes the review folder, browser | sandbox, writes the review folder, browser |
-| Factory builder (`start --factory`) | as the work agent, plus `--add-dir` for the factory folder | as the work agent | as the work agent, plus `--add-dir` for the factory folder |
+| Factory builder (`start --factory`) | as the work agent, plus `--add-dir` for the card's factory folder | as the work agent | as the work agent, plus `--add-dir` for the card's factory folder |
 | Factory lens reviewer and approver | as the card reviewer, writes its lens or approver folder | as the card reviewer | as the card reviewer |
 | PR writer (`merge --pr`) | sandbox, writes the description folder | sandbox, writes the description folder | sandbox, writes the description folder |
 | PR reviewer (`pr-review`) | sandbox, writes nothing, Hunk | sandbox, writes nothing, Hunk | sandbox, writes nothing, Hunk (the global `terminal-browser` rule still applies) |
