@@ -602,7 +602,7 @@ def fetch_linear_card(writer, config, ref) -> CardView:
 
 def agent_live(record) -> bool:
     """True when the agent that `start` recorded still runs, in its pane or under its name."""
-    if not record.get("agent_name"):
+    if not record.get("agent_name") or not record.get("pane_id"):
         return False
     tolerated = ("agent_not_found", "pane_not_found")
     pane_live = herdr("agent", "get", record["pane_id"], tolerated=tolerated)

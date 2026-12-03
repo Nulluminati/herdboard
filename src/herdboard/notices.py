@@ -47,7 +47,7 @@ def notify_card_agent(
         "reason": None,
         "error": None,
     }
-    reason = "no_notify" if skip else "self" if os.environ.get("HERDR_PANE_ID") == record["pane_id"] else None
+    reason = "no_notify" if skip else "self" if os.environ.get("HERDR_PANE_ID") == record.get("pane_id") else None
     try:
         live = start.agent_live(record)
     except HerdboardError as error:

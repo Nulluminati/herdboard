@@ -1122,6 +1122,9 @@ class StartTests(unittest.TestCase):
         self.assertTrue(any(c.args[:3] == ("agent", "get", "w9:p1") for c in runner.call_args_list))
         self.assertTrue(any(c.args[:3] == ("agent", "get", "hb-" + self.card.ref) for c in runner.call_args_list))
 
+    def test_a_record_without_a_pane_id_has_no_live_agent(self):
+        self.assertFalse(start.agent_live({"ref": self.card.ref, "agent_name": f"hb-{self.card.ref}"}))
+
     def test_agent_in_new_root_or_by_name_is_not_started_twice(self):
         self.starter.start(self.card.ref)
         normal = self.fake

@@ -515,13 +515,17 @@ class NoticeTests(CliTestCase):
         os.environ.pop("HERDR_PANE_ID", None)
         self.card = self.run_json("add", "ship", "--body", "old")["card"]
         self.ref = self.card["ref"]
-        state = Path(os.environ["XDG_STATE_HOME"]) / "herdboard"
-        state.mkdir(parents=True, exist_ok=True)
-        record = {"ref": self.ref, "agent_name": f"hb-{self.ref}", "pane_id": "w9:p1"}
-        (state / "starts.json").write_text(json.dumps({self.ref: record}))
+        self.start_record()
         self.fake = FakeHerdr(Path(self.tmp.name))
         self.fake.agent = True
         self.enterContext(mock.patch.object(start, "command", self.fake))
+
+    def start_record(self, **fields):
+        values = {"ref": self.ref, "agent_name": f"hb-{self.ref}", "pane_id": "w9:p1", **fields}
+        record = {key: value for key, value in values.items() if value is not None}
+        state = Path(os.environ["XDG_STATE_HOME"]) / "herdboard"
+        state.mkdir(parents=True, exist_ok=True)
+        (state / "starts.json").write_text(json.dumps({self.ref: record}))
 
     def prompts(self):
         return [call[3] for call in self.fake.calls if call[:2] == ["agent", "prompt"]]
@@ -578,6 +582,21 @@ class NoticeTests(CliTestCase):
         self.fake.fail = "agent prompt"
         _, err = self.run_cli("edit", self.ref, "--body", "new")
         self.assertIn(f"Could not tell agent hb-{self.ref}:", err)
+
+    def test_notice_edit_of_a_start_record_without_a_pane_id_is_null(self):
+        self.start_record(pane_id=None)
+        data = self.run_json("edit", self.ref, "--title", "ship it")
+        self.assertIsNone(data["notice"])
+        self.assertEqual(self.prompts(), [])
+        self.assertEqual(self.run_json("show", self.ref)["card"]["title"], "ship it")
+
+    def test_notice_attach_of_a_start_record_without_a_pane_id_is_null(self):
+        self.start_record(pane_id=None)
+        spec = self.plain / "spec.md"
+        spec.write_text("spec\n")
+        data = self.run_json("attach", self.ref, str(spec))
+        self.assertIsNone(data["notice"])
+        self.assertEqual(self.prompts(), [])
 
     def test_notice_edit_of_a_card_without_a_live_agent_is_null(self):
         self.fake.agent = False

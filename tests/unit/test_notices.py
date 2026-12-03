@@ -33,7 +33,8 @@ class NoticeTests(unittest.TestCase):
         self.addCleanup(runner.stop)
 
     def record(self, **fields):
-        record = {"ref": self.card.ref, "agent_name": f"hb-{self.card.ref}", "pane_id": "w9:p1", **fields}
+        values = {"ref": self.card.ref, "agent_name": f"hb-{self.card.ref}", "pane_id": "w9:p1", **fields}
+        record = {key: value for key, value in values.items() if value is not None}
         state = self.root / "state" / "herdboard"
         state.mkdir(parents=True, exist_ok=True)
         (state / "starts.json").write_text(json.dumps({self.card.ref: record}))
@@ -86,6 +87,11 @@ class NoticeTests(unittest.TestCase):
         self.assertIsNone(notices.notify_card_agent(self.store, self.card.ref, ["details"]))
         self.assertEqual(self.prompts(), [])
         self.assertEqual(self.log(), [])
+
+    def test_start_record_without_a_pane_id_sends_nothing(self):
+        self.record(pane_id=None)
+        self.assertIsNone(notices.notify_card_agent(self.store, self.card.ref, ["details"]))
+        self.assertEqual(self.fake.calls, [])
 
     def test_no_changes_sends_nothing(self):
         self.record()
