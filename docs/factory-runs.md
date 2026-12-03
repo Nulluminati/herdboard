@@ -9,7 +9,7 @@ A factory run chains the card stages: the planner, the work agent (the builder),
    - `ux`: flows, error messages, defaults, keyboard and mouse use, user documentation.
    - `ui`: layout, consistency with the existing interface, `mockup-*.png` attachments, themes.
    - `code`: bugs, missing tests, readability, the style of the surrounding code.
-4. The worker merges the findings of all lenses into one round file. A lens that fails, or whose reviewer does not start, gets a section that says so. The round continues without it. When no reviewer of a round starts, the run stops.
+4. The worker merges the findings of all lenses into one round file. A lens that fails, or whose reviewer does not start, gets a section that says so. The round continues without it. When no reviewer of a round starts, the run stops. Each lens's section ends with its code fences balanced: a fence that the lens leaves open is closed, with a note that says so, so one lens's open fence cannot hide the next lens's findings.
 5. The worker sends the round file to the builder. For each finding, the builder fixes it or logs why it disagrees, with the code path, test or evidence that supports it. It writes its answers as a table (`responses.md`), commits, runs the contract's checks again on the final commit, writes fresh evidence, and runs `move <id> Review` again to signal the next round.
 6. The next round's reviewers read the earlier findings and answers. They do not raise a finding again that the builder disagreed with, unless they have new evidence.
 

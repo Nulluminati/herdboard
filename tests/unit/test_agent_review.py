@@ -460,6 +460,17 @@ class RequestTests(AgentReviewTestCase):
         findings.write_text("## Confirmed problems\n- a.py:1: bug.\n```\n- a.py:2: bug.\n")
         self.assertEqual(agent_review._count_findings(findings), 2)
 
+    def test_close_open_fence_balances_only_a_fence_that_the_text_leaves_open(self):
+        closed = "a.py:1: bug.\n```bash\nuv run pytest\n```\nmore prose.\n"
+        self.assertEqual(agent_review.open_fence(closed), None)
+        self.assertEqual(agent_review.close_open_fence(closed), closed)
+        # The close matches the fence's character and length: a shorter one closes nothing.
+        self.assertEqual(agent_review.open_fence("```text\na pasted log tail"), "```")
+        self.assertEqual(agent_review.close_open_fence("```text\na pasted log tail"), "```text\na pasted log tail\n```")
+        self.assertEqual(agent_review.close_open_fence("~~~\na shell result"), "~~~\na shell result\n~~~")
+        # A fence of four backticks closes with four or more, so a three-backtick line inside is content.
+        self.assertEqual(agent_review.close_open_fence("````md\n```bash\nls\n```"), "````md\n```bash\nls\n```\n````")
+
     def test_a_code_fence_after_a_byte_order_mark_still_hides_its_lines(self):
         findings = self.root / "findings.md"
         findings.write_text(

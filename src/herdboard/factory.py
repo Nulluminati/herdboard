@@ -35,6 +35,7 @@ from .agent_review import (
     close_open_fence,
     is_section_heading,
     launch_reviewer,
+    open_fence,
     opens_heading,
     read_change,
     request_text,
@@ -57,6 +58,9 @@ BUILDER_TIMEOUT_SECONDS = 8 * 60 * 60
 VERDICT_NAME = "factory-verdict.md"
 # The statuses of a factory run that still runs.
 ACTIVE = ("building", "reviewing", "fixing", "approving")
+# A section note for a lens whose findings leave a code fence open: the merged file closes it, so the
+# lens's text below the fence sits inside a code block there, while it still counts as findings.
+OPEN_FENCE_NOTE = "This lens left a code fence open: its text below is inside that fence."
 LENS_FOCUS = {
     "security": "Review this change for security problems only: injection, authentication and authorization, "
     "secrets, unsafe file and shell use, and sandbox escapes.",
@@ -490,7 +494,9 @@ def wait_round(ref, state_folder: Path, review: dict, store=None) -> dict:
         text = (round_folder / lens / "findings.md").read_text(encoding="utf-8-sig", errors="replace").strip()
         counts[lens] = (count_confirmed(text), count_questions(text))
         # Each section ends with its fences balanced, so a lens's open fence cannot hide the next lens.
-        sections += [f"# {lens} ({entry['kind']})", "", close_open_fence(text), ""]
+        # The close fences the lens's own tail, so the note tells the builder that the tail counts.
+        note = [OPEN_FENCE_NOTE, ""] if open_fence(text) else []
+        sections += [f"# {lens} ({entry['kind']})", "", *note, close_open_fence(text), ""]
     (round_folder / "findings.md").write_text("\n".join(sections), encoding="utf-8")
     return {
         "stopped": False,
@@ -1137,12 +1143,14 @@ def _step(store, ref, folder: Path, record, card, config_file, writer) -> int | 
             return _approve(store, ref, folder, record, card, writer)
         return _end(store, ref, folder, "done", "Factory: no change to review.", f"Factory of {ref} done", writer)
     if number:
-        # The round's counts are the per-lens counts of its wait_round. A recount of the merged findings
-        # could read a lens's open fence as running into the next lens's closing fence, and as clean.
-        if "confirmed" in state:
-            confirmed = state["confirmed"]
+        # The round's count is wait_round's per-lens count, stored with its round. A recount of the
+        # merged findings could read a lens's open fence as running into the next lens's closing
+        # fence, and as clean.
+        counts = state.get("counts") or {}
+        if counts.get("round") == number:
+            confirmed = counts["confirmed"]
         else:
-            # An older run keeps no counts in its state: the merged findings are counted again.
+            # A run without this round's counts: the merged findings are counted again.
             last = folder / f"round-{number}" / "findings.md"
             confirmed = count_confirmed(last.read_text(encoding="utf-8", errors="replace")) if last.exists() else 0
         # A lens that failed did not review the change: its round does not count as clean.
@@ -1172,7 +1180,7 @@ def _step(store, ref, folder: Path, record, card, config_file, writer) -> int | 
     result = wait_round(ref, folder, review, store)
     if result["stopped"]:
         return _stopped(store, ref, folder, result)
-    update(ref, folder, failed=list(result["failures"]), confirmed=result["confirmed"], questions=result["questions"])
+    update(ref, folder, failed=list(result["failures"]), counts={"round": number, "confirmed": result["confirmed"]})
     activity.append(store, ref, round_summary(number, rounds, result), "herdboard")
     if not result["confirmed"] and not result["questions"]:
         failed = ", ".join(result["failures"])

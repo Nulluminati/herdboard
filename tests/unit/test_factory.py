@@ -773,14 +773,23 @@ class RoundTests(FactoryTestCase):
         self.assertEqual(factory.count_confirmed(merged), 1)
         self.assertIn("- [high] a.txt:1: bug.", merged)
 
-    def test_close_open_fence_balances_only_a_fence_that_the_text_leaves_open(self):
-        closed = "a.py:1: bug.\n```bash\nuv run pytest\n```\nmore prose.\n"
-        self.assertEqual(agent_review.close_open_fence(closed), closed)
-        # The close matches the fence's character and length: a shorter one closes nothing.
-        self.assertEqual(agent_review.close_open_fence("```text\na pasted log tail"), "```text\na pasted log tail\n```")
-        self.assertEqual(agent_review.close_open_fence("~~~\na shell result"), "~~~\na shell result\n~~~")
-        # A fence of four backticks closes with four or more, so a three-backtick line inside is content.
-        self.assertEqual(agent_review.close_open_fence("````md\n```bash\nls\n```"), "````md\n```bash\nls\n```\n````")
+    def test_a_fence_left_open_gets_a_note_and_its_later_findings_stay_visible(self):
+        self.write_plan(verified_plan(lenses="code"))
+        self.start_factory()
+        self.commit(self.worktree, "a.txt", "a\n", "feat: a")
+        # The code lens writes a finding after a log tail whose fence never closes.
+        self.fake.findings["code"] = (
+            "## Confirmed problems\n- [high] a.txt:1: bug.\n\n```text\na pasted log tail\n\n- [high] a.txt:2: leak.\n"
+        )
+        review = factory.run_round(self.store, self.card.ref, self.record(), self.card, 1)
+        result = factory.wait_round(self.card.ref, self.folder, review)
+        # The per-lens count sees the finding after the open fence; the merged file fences it, so the
+        # section says so: the builder reads the fenced tail as findings, not as code.
+        self.assertEqual(result["confirmed"], 2)
+        merged = (self.folder / "round-1" / "findings.md").read_text()
+        self.assertIn(factory.OPEN_FENCE_NOTE, merged)
+        self.assertIn("- [high] a.txt:2: leak.", merged)
+        self.assertEqual(factory.count_confirmed(merged), 1)
 
     def test_a_lens_that_does_not_launch_fails_alone(self):
         self.write_plan(verified_plan(lenses="security, code"))
@@ -873,6 +882,42 @@ class WorkerTests(FactoryTestCase):
         self.assertNotIn("had no confirmed problems", log)
         self.assertEqual(len(self.fake.prompts), 1)
         self.assertIn("- [high] a.txt:1: bug.", (self.folder / "round-1" / "findings.md").read_text())
+
+    def test_the_stored_counts_decide_the_round_even_when_the_merged_file_parses_clean(self):
+        self.fake.findings["code"] = "## Confirmed problems\n- [high] a.txt:1: bug.\n"
+
+        def answer_with_a_clean_merged_file(message):
+            # A merged file that parses as clean must not read the round as clean: the counts decide.
+            (self.folder / "round-1" / "findings.md").write_text("No findings.\n")
+            self.commit(self.worktree, f"fix{len(self.fake.prompts)}.txt", "x\n", "fix: a finding")
+            self.write_evidence()
+            self.ready()
+
+        self.fake.on_prompt = answer_with_a_clean_merged_file
+        self.assertEqual(self.wait(), 0, self.errors.getvalue())
+        log = "\n".join(self.log())
+        self.assertIn("Factory round 2 of 3 started: code (pi).", log)
+        self.assertNotIn("had no confirmed problems", log)
+        self.assertEqual(len(self.fake.prompts), 3)
+
+    def test_a_round_without_stored_counts_counts_the_merged_file_again(self):
+        self.fake.findings["code"] = "## Confirmed problems\n- [high] a.txt:1: bug.\n"
+
+        def strip_the_counts_and_answer(message):
+            # A run from before the stored counts carries no counts: the merged file decides.
+            records = json.loads((start.state_dir() / "starts.json").read_text())
+            records[self.card.ref]["factory"].pop("counts", None)
+            start._write(start.state_dir() / "starts.json", records)
+            (self.folder / "round-1" / "findings.md").write_text("No findings.\n")
+            self.commit(self.worktree, f"fix{len(self.fake.prompts)}.txt", "x\n", "fix: a finding")
+            self.write_evidence()
+            self.ready()
+
+        self.fake.on_prompt = strip_the_counts_and_answer
+        self.assertEqual(self.wait(), 0, self.errors.getvalue())
+        log = "\n".join(self.log())
+        self.assertIn("Factory: round 1 had no confirmed problems, approver next.", log)
+        self.assertIn("Factory done: approve.", log)
 
     def test_the_same_head_goes_to_the_approver(self):
         self.fake.findings["code"] = "## Confirmed problems\n- [high] a.txt:1: bug.\n"

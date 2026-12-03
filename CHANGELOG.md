@@ -41,6 +41,11 @@ All notable changes to herdboard are in this file. The format follows
   is a linked clone. It refused the whole update with a `git pull` hint, which
   does not update the command. The hint now shows only when the clone is older
   than the release.
+- A factory round with a confirmed problem no longer reads as clean. A lens that left a code fence
+  open at the end of its findings merged the round file so that its fence ran into the next lens's
+  closing fence, and everything between, the next lens's confirmed problems included, parsed as one
+  code block. The worker now judges each round by the counts that it measured per lens, and the
+  merged file closes a fence that a lens leaves open, with a note above it.
 
 ## [0.3.0] - 2026-11-17
 
