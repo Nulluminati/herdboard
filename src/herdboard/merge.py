@@ -666,9 +666,9 @@ class Merger:
                 )
             old = _commit(checkout, base)
             if _git(worktree, "rebase", base).returncode:
-                conflicted = _git(
-                    worktree, "--no-optional-locks", "diff", "--name-only", "--diff-filter=U"
-                ).stdout.split()
+                # Plumbing lists the unmerged paths without the index refresh that a porcelain
+                # diff can write under index.lock, which the card agent's own `git add` needs.
+                conflicted = _git(worktree, "diff-files", "--name-only", "--diff-filter=U").stdout.split()
                 _git(worktree, "rebase", "--abort")
                 self._send_conflict(card, ref, key, record, base, conflicted)
                 raise MergeError(

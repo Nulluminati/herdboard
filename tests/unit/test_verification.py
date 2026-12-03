@@ -348,7 +348,8 @@ class TreeStateTests(unittest.TestCase):
         self.assertEqual(len(run.call_args_list), 2)
         for call in run.call_args_list:
             self.assertEqual(call.args[0][:2], ["git", "--no-optional-locks"])
-            self.assertEqual(call.kwargs["timeout"], verification.GIT_TIMEOUT)
+            # A status of a worktree with many untracked files needs seconds, so the timeout is 30 s.
+            self.assertEqual(call.kwargs["timeout"], 30)
 
     def test_a_hung_git_fails_the_check_after_the_timeout(self):
         expired = subprocess.TimeoutExpired(cmd=["git", "status"], timeout=verification.GIT_TIMEOUT)

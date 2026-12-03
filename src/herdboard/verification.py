@@ -32,8 +32,8 @@ EVIDENCE_KINDS = ("command_output", "transcript", "screenshot", "file", "measure
 CHECK_FIELDS = ("id", "criteria", "action", "expected", "surface", "evidence_kind", "isolation", "cleanup")
 MAX_PLAN_BYTES = 1024 * 1024
 MAX_CONTRACT_BYTES = 64 * 1024
-# A hung git command must not hold the factory approval.
-GIT_TIMEOUT = 5
+# A status of a worktree with many untracked files needs seconds, and a hung git must not hold the factory.
+GIT_TIMEOUT = 30
 # A plain identifier, such as AC1 or unit-tests.
 IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 # A fence may be indented, such as in a list item or in the plan format's example.

@@ -78,6 +78,30 @@ class ReadChangeTests(unittest.TestCase):
         self.assertEqual(untracked, [])
         self.assertEqual(before, os.stat(self.repo / ".git" / "index").st_mtime_ns)
 
+    def test_read_change_reports_a_rename_as_one_change(self):
+        # -M finds the rename, as the porcelain diff did, so the reviewer sees one change, not two.
+        (self.repo / "f.txt").write_text("same text\n")
+        self.git("add", "f.txt")
+        self.git("commit", "-qm", "add f")
+        self.git("mv", "f.txt", "g.txt")
+        _, uncommitted, _, _ = agent_review.read_change(self.repo, "main")
+        self.assertIn("rename from f.txt", uncommitted)
+        self.assertIn("rename to g.txt", uncommitted)
+        self.assertNotIn("deleted file mode", uncommitted)
+
+    def test_read_change_applies_the_textconv_filters(self):
+        # --textconv keeps uncommitted.patch in the format of branch.patch, which a porcelain
+        # diff wrote with its filters on. Without it, plumbing shows the raw file instead.
+        self.git("config", "diff.upper.textconv", "tr a-z A-Z <")
+        (self.repo / "doc.txt").write_text("alpha beta\n")
+        (self.repo / ".gitattributes").write_text("doc.txt diff=upper\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "attributes")
+        (self.repo / "doc.txt").write_text("alpha gamma\n")
+        _, uncommitted, _, _ = agent_review.read_change(self.repo, "main")
+        self.assertIn("-ALPHA BETA", uncommitted)
+        self.assertIn("+ALPHA GAMMA", uncommitted)
+
 
 class WorkerTests(CliTestCase):
     def test_detached_worker_uses_the_callers_package_from_an_unrelated_directory(self):

@@ -242,6 +242,23 @@ class ConflictTests(MergeTestCase):
         self.assertEqual(self.store.show(self.card.ref).column, "In progress")
         self.assertEqual(self.log(), ["Rebase conflict in shared.txt. Sent to the agent."])
 
+    def test_the_conflict_list_uses_plumbing(self):
+        # Porcelain `git diff` refreshes the index, and its refresh can write index.lock, which the
+        # card agent's own `git add` needs. diff-files lists the unmerged paths without the refresh.
+        real = merge._git
+        calls = []
+
+        def spy(directory, *args):
+            calls.append(args)
+            return real(directory, *args)
+
+        with patch("herdboard.merge._git", side_effect=spy):
+            with self.assertRaises(merge.MergeError) as raised:
+                self.merger.merge(self.card.ref)
+        self.assertEqual(raised.exception.code, "rebase_conflict")
+        listings = [args for args in calls if "--diff-filter=U" in args]
+        self.assertEqual(listings, [("diff-files", "--name-only", "--diff-filter=U")])
+
     def test_a_conflict_starts_a_new_agent_when_the_old_one_is_gone(self):
         self.fake.agent = False
         with self.assertRaises(merge.MergeError):

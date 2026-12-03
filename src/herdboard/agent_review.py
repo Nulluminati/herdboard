@@ -80,8 +80,10 @@ def read_change(worktree: Path, base: str) -> tuple[str, str, list[str], str]:
     Raises `nothing_to_review` when the branch has no change."""
     branch_diff = _git(worktree, "diff", f"{base}...HEAD")
     # diff-index, not diff: `git diff` refreshes and writes the index even with --no-optional-locks,
-    # and the agent's own `git add` fails while that write holds index.lock. -M finds renames, as diff does.
-    uncommitted = _git(worktree, "diff-index", "-M", "-p", "HEAD")
+    # and the agent's own `git add` fails while that write holds index.lock. -M finds renames, as diff
+    # does, and --textconv applies the same file filters. diff.context carries over; diff.noprefix does
+    # not, so a repository with that setting sees a/ b/ prefixes here and bare names in branch.patch.
+    uncommitted = _git(worktree, "diff-index", "-M", "-p", "--textconv", "HEAD")
     untracked = _git(worktree, "ls-files", "--others", "--exclude-standard").splitlines()
     if not (branch_diff or uncommitted or untracked):
         raise ReviewError(
