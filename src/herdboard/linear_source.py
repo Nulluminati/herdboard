@@ -20,7 +20,7 @@ from typing import Any
 from .config import Config
 from .linear import LinearClient, LinearError, LinearNetworkError
 from .linear_cards import LINEAR_REF
-from .model import HerdboardError
+from .model import HerdboardError, NotFoundError
 
 
 class LinearDisabledError(HerdboardError):
@@ -130,6 +130,23 @@ def _issues_of(data: Any) -> list[dict]:
     if isinstance(data, dict):
         return [data]
     return data if isinstance(data, list) else []
+
+
+def _cached_identifier(identifier: str) -> str | None:
+    """The identifier as any cached view of any account knows it, without the network."""
+    wanted = identifier.casefold()
+    for path in sorted(state_dir().glob("*/*/*.json")):
+        try:
+            cached = json.loads(path.read_text(encoding="utf-8"))
+            if _invalidated(path, datetime.fromisoformat(cached["fetched_at"])):
+                continue
+            issues = _issues_of(cached["data"])
+            match = next((i for i in issues if i["identifier"].casefold() == wanted), None)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if match is not None:
+            return match["identifier"]
+    return None
 
 
 class LinearSource:
@@ -337,3 +354,27 @@ class LinearSource:
         if newest is None:
             raise CacheMiss(f"No cached Linear data has {identifier}")
         return newest
+
+    def resolve_issue(self, identifier: str) -> str:
+        """The identifier of the issue, for a command that writes to a card's folder.
+
+        A cached view answers without the network; only an identifier that no cached view
+        has asks Linear, with one light request. Raises LinearDisabledError when Linear is
+        off and no cache has the issue, CacheMiss when Linear does not answer, and
+        NotFoundError when Linear does not know the identifier. A canceled issue resolves:
+        a note or an attachment for one is not a typo.
+        """
+        identifier = identifier.upper()
+        found = _cached_identifier(identifier)
+        if found is not None:
+            return found
+        self.require_active()
+        if self.offline:
+            raise CacheMiss(f"No cached Linear data has {identifier} and Linear is offline")
+        try:
+            found = self.client.issue_for_write(identifier)
+        except LinearNetworkError:
+            raise CacheMiss(f"No cached Linear data has {identifier} and Linear does not answer") from None
+        if found is None:
+            raise NotFoundError(f"Linear has no issue {identifier}; the identifier is likely a typo")
+        return found["identifier"]

@@ -837,10 +837,10 @@ def _cmd_add(ctx: _Context) -> dict:
 def _find_linear_card(ctx: _Context, ref: str) -> tuple[CardView, LinearResult]:
     """Look the issue up in Linear; without a connection, search every cached view."""
     fetched = ctx.views.source.issue(ref)
-    card = None
-    if fetched.data is not None:
-        identities = {ctx.identity.identity} if ctx.identity else set()
-        card = issue_card(ctx.config, fetched.data, identities, fetched.fetched_at, fetched.stale)
+    if fetched.data is None:
+        raise NotFoundError(f"Linear has no issue {ref}; the identifier is likely a typo")
+    identities = {ctx.identity.identity} if ctx.identity else set()
+    card = issue_card(ctx.config, fetched.data, identities, fetched.fetched_at, fetched.stale)
     if card is None:
         raise NotFoundError(f"No card {ref}")
     return card, LinearResult(fetched_at=fetched.fetched_at, stale=fetched.stale)
@@ -891,9 +891,7 @@ def _cmd_log(ctx: _Context) -> dict:
     if not args.message.strip():
         raise UsageError("The log message is empty")
     if LINEAR_REF.match(args.ref):
-        ctx.views.source.require_active()
-        card, _ = _find_linear_card(ctx, args.ref)
-        ref = card.ref
+        ref = ctx.views.source.resolve_issue(args.ref)
     else:
         ref = ctx.store.ensure_id(args.ref, archived=True).ref
     return {"ref": ref, "entry": activity.append(ctx.store, ref, args.message, activity.author())}
@@ -906,9 +904,7 @@ def _cmd_attach(ctx: _Context) -> dict:
     if args.remove is not None and args.name is not None:
         raise UsageError("--name works only when you attach a file")
     if LINEAR_REF.match(args.ref):
-        ctx.views.source.require_active()
-        card, _ = _find_linear_card(ctx, args.ref)
-        ref = card.ref
+        ref = ctx.views.source.resolve_issue(args.ref)
     else:
         ref = ctx.store.ensure_id(args.ref).ref
     if args.remove is not None:
@@ -939,7 +935,10 @@ def _cmd_mockup(ctx: _Context) -> dict:
     args = ctx.args
     if len(args.prompt) > mockup.MAX_OPTIONS:
         raise UsageError(f"Give {mockup.MAX_OPTIONS} prompts at most, one per option")
-    ref = args.ref.upper() if LINEAR_REF.match(args.ref) else ctx.store.ensure_id(args.ref).ref
+    if LINEAR_REF.match(args.ref):
+        ref = ctx.views.source.resolve_issue(args.ref)
+    else:
+        ref = ctx.store.ensure_id(args.ref).ref
     images = [image if image.is_absolute() else ctx.directory / image for image in args.image]
     drafts, errors = mockup.generate_all(ctx.config, ref, args.prompt, images, args.quality)
     made = [

@@ -19,6 +19,13 @@ All notable changes to herdboard are in this file. The format follows
 
 ### Fixed
 
+- `log`, `attach` and `mockup` no longer write to the card folder of a Linear issue
+  that Linear does not have. A typo in an identifier used to create
+  `.herdboard/linear/<REF>/` and exit 0, so the real issue never got the entry or the
+  attachment. The commands now resolve the issue first: a cached view answers without
+  the network, and only an identifier no cached view has asks Linear with one small
+  request. Linear off, an unreachable Linear without cached data, and an identifier
+  that Linear does not know all refuse the write.
 - `herdboard doctor` now reports a board folder that has no `board.toml` as an
   error and names the card folders under it. No command read those cards, and
   `doctor` called the store clean. `doctor --fix` writes the missing file with

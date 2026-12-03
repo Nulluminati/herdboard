@@ -391,6 +391,7 @@ class TextTests(LinearCliCase):
     def test_show_unknown_issue(self):
         error = self.run_json("show", "ENG-99", directory=self.repo, expect=1)["error"]
         self.assertEqual(error["code"], "not_found")
+        self.assertIn("likely a typo", error["message"])
 
     def test_show_with_linear_off(self):
         del os.environ["LINEAR_API_KEY"]
@@ -403,6 +404,35 @@ class TextTests(LinearCliCase):
         self.assertEqual(data["ref"], "ENG-3")
         self.assertTrue((self.todos / ".herdboard" / "linear" / "ENG-3" / "log.md").is_file())
 
+    def test_log_of_a_canceled_issue_resolves_it(self):
+        data = self.run_json("log", "eng-4", "Closed as a duplicate.", directory=self.repo)
+        self.assertEqual(data["ref"], "ENG-4")
+        self.assertEqual(len(self.requests("IssueForWrite")), 1)
+        self.assertTrue((self.todos / ".herdboard" / "linear" / "ENG-4" / "log.md").is_file())
+
+    def test_log_of_a_cached_canceled_issue_needs_no_request(self):
+        self.listing()  # caches the Platform project with its canceled issues
+        count = len(self.fake.requests)
+        data = self.run_json("log", "eng-4", "Closed as a duplicate.", directory=self.repo)
+        self.assertEqual(data["ref"], "ENG-4")
+        self.assertEqual(len(self.fake.requests), count)
+
+    def test_log_reads_the_cache_when_linear_is_off(self):
+        self.listing()  # caches the Platform project
+        count = len(self.fake.requests)
+        del os.environ["LINEAR_API_KEY"]
+        data = self.run_json("log", "eng-3", "Started.", directory=self.repo)
+        self.assertEqual(data["ref"], "ENG-3")
+        self.assertEqual(len(self.fake.requests), count)
+        self.assertTrue((self.todos / ".herdboard" / "linear" / "ENG-3" / "log.md").is_file())
+
+    def test_log_of_an_issue_outside_the_cache_asks_linear_once(self):
+        self.listing()  # caches the Platform project; ENG-6 belongs to no project
+        data = self.run_json("log", "eng-6", "Shipped.", directory=self.repo)
+        self.assertEqual(data["ref"], "ENG-6")
+        self.assertEqual(len(self.requests("IssueForWrite")), 1)
+        self.assertEqual(self.requests("Issue"), [])
+
     def test_log_of_a_known_issue_reads_the_cache_when_the_network_is_down(self):
         self.listing()  # caches the Platform project, not "mine"
         self.endpoint = DEAD
@@ -414,6 +444,8 @@ class TextTests(LinearCliCase):
     def test_log_of_an_unknown_issue_is_not_found(self):
         data = self.run_json("log", "ENG-99", "a typo in the identifier", directory=self.repo, expect=1)
         self.assertEqual(data["error"]["code"], "not_found")
+        self.assertIn("likely a typo", data["error"]["message"])
+        self.assertEqual(len(self.requests("IssueForWrite")), 1)
         self.assertFalse((self.todos / ".herdboard" / "linear" / "ENG-99").exists())
 
     def test_log_needs_linear(self):
@@ -428,6 +460,16 @@ class TextTests(LinearCliCase):
         data = self.run_json("attach", "eng-3", str(spec), directory=self.repo)
         self.assertEqual(data["ref"], "ENG-3")
         self.assertTrue((self.todos / ".herdboard" / "linear" / "ENG-3" / "attachments" / "spec.md").is_file())
+
+    def test_attach_remove_on_a_known_issue_removes_it(self):
+        spec = self.plain / "spec.md"
+        spec.write_text("# Spec\n", encoding="utf-8")
+        self.run_json("attach", "eng-3", str(spec), directory=self.repo)
+        data = self.run_json("attach", "eng-3", "--remove", "spec.md", directory=self.repo)
+        self.assertEqual(data["ref"], "ENG-3")
+        self.assertFalse((self.todos / ".herdboard" / "linear" / "ENG-3" / "attachments" / "spec.md").exists())
+        log = self.run_json("show", "eng-3", directory=self.repo)["log"]
+        self.assertEqual(log[-1]["message"], "Removed the attachment spec.md.")
 
     def test_attach_to_an_unknown_issue_is_not_found(self):
         spec = self.plain / "spec.md"

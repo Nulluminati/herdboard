@@ -516,6 +516,12 @@ class MockupCliTests(CliTestCase):
         self.assertEqual(data["error"]["code"], "usage")
         self.assertEqual(self.codex.calls, [])
 
+    def test_a_linear_ref_needs_linear_before_codex_runs(self):
+        os.environ.pop("LINEAR_API_KEY", None)
+        data = self.run_json("mockup", "eng-123", "Login screen", "--no-show", expect=1)
+        self.assertEqual(data["error"]["code"], "linear_disabled")
+        self.assertEqual(self.codex.calls, [])
+
     def test_text_output(self):
         out, _ = self.run_cli("mockup", self.ref, "Sidebar layout", "--no-show")
         self.assertRegex(out, rf"^{self.ref}: option 1: .+sidebar-layout\.png\n$")
