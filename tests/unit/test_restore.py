@@ -271,9 +271,27 @@ class IdleShellTests(unittest.TestCase):
         self.assertFalse(restore.idle_shell(EXECED))
         self.assertFalse(restore.idle_shell(BOARD))
 
-    def test_a_shell_with_an_option_is_not_idle(self):
+    def test_a_login_shell_a_versioned_shell_and_tcsh_are_idle(self):
+        login = {"foreground_processes": [{"argv": ["-bash"], "pid": 10}], "shell_pid": 10}
+        versioned = {"foreground_processes": [{"argv": ["/usr/bin/zsh-5.9"], "pid": 10}], "shell_pid": 10}
+        ksh93 = {"foreground_processes": [{"argv": ["ksh93"], "pid": 10}], "shell_pid": 10}
+        tcsh = {"foreground_processes": [{"argv": ["tcsh"], "pid": 10}], "shell_pid": 10}
+        self.assertTrue(restore.idle_shell(login))
+        self.assertTrue(restore.idle_shell(versioned))
+        self.assertTrue(restore.idle_shell(ksh93))
+        self.assertTrue(restore.idle_shell(tcsh))
+
+    def test_a_shell_outside_the_set_is_not_idle(self):
+        pwsh = {"foreground_processes": [{"argv": ["pwsh"], "pid": 10}], "shell_pid": 10}
+        elvish = {"foreground_processes": [{"argv": ["elvish"], "pid": 10}], "shell_pid": 10}
+        self.assertFalse(restore.idle_shell(pwsh))
+        self.assertFalse(restore.idle_shell(elvish))
+
+    def test_a_shell_with_an_option_or_an_argument_is_not_idle(self):
         login = {"foreground_processes": [{"argv": ["bash", "-l"], "pid": 10}], "shell_pid": 10}
+        script = {"foreground_processes": [{"argv": ["bash", "/repo/start.sh"], "pid": 10}], "shell_pid": 10}
         self.assertFalse(restore.idle_shell(login))
+        self.assertFalse(restore.idle_shell(script))
         self.assertFalse(
             restore.idle_shell({"foreground_processes": [{"argv": ["sh", "-lc", "x"], "pid": 10}], "shell_pid": 10})
         )

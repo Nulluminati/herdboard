@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import tempfile
 import time
 from pathlib import Path
@@ -33,7 +34,9 @@ FIELDS = ("workspace_id", "label", "cwd", "command")
 
 # The programs whose foreground process is a shell that `pane run` can give a command to. A
 # process that only kept the shell's pid, such as one the shell `exec`ed, is not in this set.
-SHELL_NAMES = frozenset({"sh", "bash", "zsh", "fish", "dash", "ksh", "nu"})
+# `_shell_name` strips a login marker and a version suffix before this check, so `-bash` and
+# `zsh-5.9` match.
+SHELL_NAMES = frozenset({"sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "nu"})
 
 # How long `restore_panes` waits for the shell of a restored pane to start.
 SHELL_WAIT_SECONDS = 10
@@ -118,21 +121,26 @@ def forget(workspace_id: str, label: str | None = None) -> None:
             path.unlink(missing_ok=True)
 
 
+def _shell_name(argv0: str) -> str:
+    """The shell name in an argv[0], without a login marker (`-bash`) or a version suffix (`bash5.2`)."""
+    return re.sub(r"[-.]?\d[\d.]*$", "", Path(argv0).name.lstrip("-"))
+
+
 def idle_shell(info: dict) -> bool:
     """True when the pane's only foreground process is its own shell, idle and ready for a command.
 
-    The shell must run by its own name with no options: a `sh -c ...` launch command runs its
-    command again by itself, and a shell that `exec`ed a command has become that command. Sending
-    text to either reaches the running program instead of a shell prompt.
+    The shell must run by a known shell name, alone and with no arguments: a `sh -c ...` launch
+    command or a script runs its command again by itself, and a shell that `exec`ed a command has
+    become that command. Sending text to either reaches the running program instead of a prompt.
     """
     processes = info.get("foreground_processes") or []
     if len(processes) != 1:
         return False
     process = processes[0]
     argv = process.get("argv") or []
-    if not argv or not all(isinstance(arg, str) for arg in argv) or Path(argv[0]).name not in SHELL_NAMES:
+    if not isinstance(argv, list) or len(argv) != 1 or not isinstance(argv[0], str):
         return False
-    return process.get("pid") == info.get("shell_pid") and not any(arg.startswith("-") for arg in argv[1:])
+    return process.get("pid") == info.get("shell_pid") and _shell_name(argv[0]) in SHELL_NAMES
 
 
 def _process_info(pane_id: str) -> dict | None:
