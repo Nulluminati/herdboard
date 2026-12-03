@@ -296,6 +296,31 @@ class RequestTests(AgentReviewTestCase):
                 )
                 self.assertEqual(agent_review._count_findings(findings), 2)
 
+    def test_a_findings_heading_in_another_style_starts_a_new_section(self):
+        findings = self.root / "findings.md"
+        # A bold confirmed heading ends a Verification limits section: its findings count again.
+        findings.write_text(
+            "## Verification limits\n- The tests could not run.\n\n**Confirmed problems (1)**\n- [high] a.py:1: bug.\n"
+        )
+        self.assertEqual(agent_review._count_findings(findings), 1)
+        # A third-level Verification limits heading still hides the lines under it.
+        findings.write_text(
+            "## Confirmed problems\n- [high] a.py:1: bug.\n\n### Verification limits\n- The tests could not run.\n\n"
+            "### Risks and questions (1)\n- a.py:2: why?\n"
+        )
+        self.assertEqual(agent_review._count_findings(findings), 2)
+        # A question is a finding too, in whatever heading style: this file has 3, not 2.
+        findings.write_text(
+            "### Confirmed problems (2)\n- [high] a.py:1: bug.\n- [low] a.py:2: leak.\n\n"
+            "### Risks and questions (1)\n- a.py:3: why?\n"
+        )
+        self.assertEqual(agent_review._count_findings(findings), 3)
+        # A wrapped line that starts with a section name is prose, not a new section.
+        findings.write_text(
+            "## Confirmed problems\n- [high] a.py:1: bug.\n  Verification limits: not run.\n- [low] a.py:2: leak.\n"
+        )
+        self.assertEqual(agent_review._count_findings(findings), 2)
+
     def test_a_none_bullet_is_not_counted_as_a_finding(self):
         findings = self.root / "findings.md"
         findings.write_text(

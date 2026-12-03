@@ -26,14 +26,14 @@ from pathlib import Path
 from . import activity, attachments, verification
 from . import start as start_module
 from .agent_review import (
-    FINDINGS_HEADINGS,
     REVIEW_COMMAND_RULES,
     REVIEWERS,
     FindingBullets,
     _reviewer_status,
     capture_change,
-    heading_text,
+    is_section_heading,
     launch_reviewer,
+    opens_heading,
     read_change,
     request_text,
     unfenced_lines,
@@ -139,39 +139,14 @@ def approver_kind(config, builder: str) -> str:
     return config.factory_approver or REVIEWERS[builder]
 
 
-# The marks that may follow a findings section's name in its heading: `## Confirmed problems.`.
-_HEADING_SUFFIXES = " (:-,.,!?;\u2013\u2014"
-
-
-def _is_heading(line: str) -> bool:
-    """A section boundary: a `## ` heading, a findings section's heading at any level or in any style,
-    or a lens's `# <lens>` heading in a merged round file.
-
-    Another `#` line, such as a note or a shell comment, a `### Detail` line and a bold note
-    stay inside their section."""
-    if line.startswith("## ") or any(_opens(line, heading) for heading in FINDINGS_HEADINGS):
-        return True
-    words = line[2:].split() if line.startswith("# ") else []
-    return bool(words) and words[0] in LENSES
-
-
-def _opens(line: str, heading: str) -> bool:
-    """True when a heading line names the `heading` section, alone or with more words after it.
-
-    `## Confirmed problems (2)`, `## Confirmed problems found` and `## Confirmed problems, must fix`
-    all open "Confirmed problems". A trailing `.,!?;` after the name does not get in the way."""
-    text, name = heading_text(line), heading.casefold()
-    return text == name or text.startswith(tuple(name + mark for mark in _HEADING_SUFFIXES))
-
-
 def _section(text: str, heading: str) -> list[str]:
     """The findings under a `heading`, up to the next heading: its list items at the list's level.
 
     A line in a fenced code block, a "- None." line and a nested detail line are not findings."""
     lines, inside, bullets = [], False, FindingBullets()
     for line in unfenced_lines(text):
-        if _is_heading(line):
-            inside, bullets = _opens(line, heading), FindingBullets()
+        if is_section_heading(line):
+            inside, bullets = opens_heading(line, heading), FindingBullets()
             continue
         if inside and bullets.is_finding(line):
             lines.append(line)

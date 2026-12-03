@@ -307,6 +307,26 @@ class LensTests(FactoryTestCase):
         # A heading that only starts with the same letters is another section.
         self.assertEqual(factory.count_confirmed("## Confirmed problemsets\n- a.py:1: bug.\n"), 0)
 
+    def test_a_wrapped_line_that_starts_with_a_section_name_is_prose(self):
+        risks = (
+            "## Risks and questions\n- a.py:1: is the timeout per attempt?\n"
+            "  Confirmed problems from round 1 may return.\n- a.py:2: is the retry safe?\n"
+        )
+        self.assertEqual((factory.count_confirmed(risks), factory.count_questions(risks)), (0, 2))
+        confirmed = (
+            "## Confirmed problems\n- [high] a.py:1: bug.\n  Verification limits: not run.\n- [low] a.py:2: leak.\n"
+        )
+        self.assertEqual(factory.count_confirmed(confirmed), 2)
+        # A plain line is a heading as the name alone, or with one trailing mark.
+        self.assertEqual(factory.count_confirmed("Confirmed problems\n- a.py:1: bug.\n"), 1)
+        self.assertEqual(factory.count_confirmed("Confirmed problems.\n- a.py:1: bug.\n"), 1)
+        self.assertEqual(factory.count_confirmed("Confirmed problems (2)\n- a.py:1: bug.\n"), 0)
+        limits = "## Confirmed problems\n- a.py:1: bug.\nVerification limits:\n- The tests could not run.\n"
+        self.assertEqual(factory.count_confirmed(limits), 1)
+        # A `*` bullet is a finding, not an emphasised heading: it does not open a section.
+        bullet = "## Risks and questions\n- a.py:1: why?\n* Confirmed problems (2)\n- a.py:2: bug.\n"
+        self.assertEqual((factory.count_confirmed(bullet), factory.count_questions(bullet)), (0, 3))
+
     def test_a_heading_at_another_level_in_bold_or_with_punctuation_opens_its_section(self):
         for confirmed, risks in [
             ("### Confirmed problems (2)", "### Risks and questions (1)"),

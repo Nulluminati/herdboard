@@ -19,7 +19,7 @@ from pathlib import Path
 
 from . import activity, attachments, pi_extensions, sandbox
 from . import start as start_module
-from .config import AGENTS, THINKING_LEVELS, thinking_levels
+from .config import AGENTS, LENSES, THINKING_LEVELS, thinking_levels
 from .model import HerdboardError
 from .review import Reviewer, ReviewError
 from .start import NEW_REPO, REPOLESS, _lock, _read, _write, find_record, herdr, safe_key, state_dir
@@ -470,6 +470,59 @@ def heading_text(line: str) -> str:
     return line.strip().lstrip("#").strip(" \t*_").rstrip(":").strip(" \t*_").casefold()
 
 
+# The marks that may follow a findings section's name in a heading: `## Confirmed problems.`.
+_HEADING_SUFFIXES = " (:-,.,!?;\u2013\u2014"
+# The marks that may end a plain line after the name. More words after the name make it prose.
+_PLAIN_SUFFIXES = (".", ",", "!", "?", ";")
+
+
+def opens_heading(line: str, heading: str) -> bool:
+    """True when a heading line names the `heading` section, alone or with more words after it.
+
+    `## Confirmed problems (2)`, `## Confirmed problems found` and `## Confirmed problems, must fix`
+    all open "Confirmed problems". A trailing `.,!?;` after the name does not get in the way."""
+    text, name = heading_text(line), heading.casefold()
+    return text == name or text.startswith(tuple(name + mark for mark in _HEADING_SUFFIXES))
+
+
+def opens_alone(line: str, heading: str) -> bool:
+    """True when a plain line is the `heading` name alone, or the name with one trailing mark.
+
+    `Verification limits` and `Verification limits.` are headings. A wrapped line with more words,
+    such as `Confirmed problems from round 1 may return.`, is prose: it stays inside its section."""
+    text, name = heading_text(line), heading.casefold()
+    return text == name or (text.startswith(name) and text[len(name) :] in _PLAIN_SUFFIXES)
+
+
+def _names_findings(line: str) -> bool:
+    return any(opens_heading(line, heading) for heading in FINDINGS_HEADINGS)
+
+
+def _marked(line: str) -> bool:
+    """True for a line that carries a heading's mark: a `#`, or bold or italic emphasis.
+
+    A `* ` list mark is a bullet, not emphasis: a finding that starts with a section name is no heading."""
+    text = line.lstrip()
+    return text.startswith(("#", "**", "__", "*", "_")) and not text.startswith("* ")
+
+
+def is_section_heading(line: str) -> bool:
+    """A section boundary: a `## ` heading, a findings section's heading at any level or in bold,
+    or a lens's `# <lens>` heading in a merged round file.
+
+    A plain line is a heading only as a findings name alone or with one trailing mark, so a wrapped
+    detail line `Confirmed problems from round 1 may return.` stays inside its section.
+    A `#` note, a `### Detail` line and a bold note stay inside their section too."""
+    if line.startswith("## "):
+        return True
+    if line.startswith("# "):
+        words = line[2:].split()
+        return (bool(words) and words[0] in LENSES) or _names_findings(line)
+    if _marked(line):
+        return _names_findings(line)
+    return any(opens_alone(line, heading) for heading in FINDINGS_HEADINGS)
+
+
 # A list item: optional indentation, a `-`, `*` or `+` mark or a number with `.` or `)`, then a space.
 _LIST_ITEM = re.compile(r"([ \t]*)(?:[-*+]|\d+[.)])[ \t]+(.*)")
 
@@ -550,10 +603,10 @@ def _count_findings(findings: Path) -> int:
     The lines under Verification limits, a "- None." line and a nested detail line are not findings."""
     count, limits, bullets = 0, False, FindingBullets()
     for line in unfenced_lines(findings.read_text(encoding="utf-8", errors="replace")):
-        heading = heading_text(line)
-        if line.startswith("## ") or heading in FINDINGS_HEADINGS:
-            limits, bullets = heading == "verification limits", FindingBullets()
-        elif not limits and bullets.is_finding(line):
+        if is_section_heading(line):
+            limits, bullets = opens_heading(line, "Verification limits"), FindingBullets()
+            continue
+        if not limits and bullets.is_finding(line):
             count += 1
     return count
 
