@@ -125,12 +125,23 @@ def read_boards(store):
     findings += read_errors
     for path in missing:
         held = _held_cards(path)
-        cards = f" No command reads its cards: {', '.join(held)}." if held else ""
+        if not held:
+            findings.append(
+                finding(
+                    "warning",
+                    "board_missing",
+                    "Board folder has no board.toml and no card folders, so herdboard ignores it.",
+                    path,
+                    fix=f"Delete the folder, or move it back where it belongs: rm -r {path}",
+                )
+            )
+            continue
         findings.append(
             finding(
                 "error",
                 "board_missing",
-                f"Board folder has no board.toml, so herdboard ignores it.{cards}",
+                f"Board folder has no board.toml, so herdboard ignores it. "
+                f"No command reads its cards: {', '.join(held)}.",
                 path,
                 fix="herdboard doctor --fix",
             )
@@ -234,14 +245,16 @@ def _needs_repair(board) -> bool:
 def fix_store(store, before, missing):
     """Write the missing `board.toml` files and repair the card lists, under the lock.
 
-    A board written here lists its cards in the first column. Returns what changed and any errors.
+    A board written here lists its cards in the first column. A folder that holds no card folders keeps
+    no cards worth a board, so it is left for the user to delete or move. Returns what changed and any errors.
     """
+    missing = [path for path in missing if _held_cards(path)]
     if not missing and not any(_needs_repair(board) for board in before.values()):
         return [], []
     fixed, findings = [], []
     with store._lock():
         for path in missing:
-            if (path / BOARD_FILE).exists():
+            if (path / BOARD_FILE).is_file():
                 continue
             file = card_file.new_board(store.config.columns)
             cards = [card_id for card_id in _card_folder_ids(path, "cards") if is_card_id(card_id)]

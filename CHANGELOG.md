@@ -22,7 +22,10 @@ All notable changes to herdboard are in this file. The format follows
 - `herdboard doctor` now reports a board folder that has no `board.toml` as an
   error and names the card folders under it. No command read those cards, and
   `doctor` called the store clean. `doctor --fix` writes the missing file with
-  the configured columns, so the cards show in the first column.
+  the configured columns, so the cards show in the first column. A folder that
+  holds no card folders gets a warning with a hint to delete or move it, and a
+  `board.toml` that is not a regular file makes `--fix` report `board_fix_failed`
+  instead of silently doing nothing.
 - A card that another herdboard process archives, deletes or moves to another board
   while a command reads it no longer crashes `show`, `edit`, `move`, `done` or
   `delete` with a `KeyError` traceback. The command reports the card as archived or

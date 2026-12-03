@@ -164,10 +164,26 @@ class DoctorTests(unittest.TestCase):
         self.assertIn("archive/t3b4", found["message"])
         self.assertEqual(found["fix"], "herdboard doctor --fix")
 
-    def test_a_board_folder_without_cards_reports_no_card_folders(self):
-        self.board_folder("acme-api")
-        (found,) = self.findings("board_missing", expect=1)
+    def test_an_empty_board_folder_is_a_warning(self):
+        path = self.board_folder("acme-api")
+        (found,) = self.findings("board_missing")
+        self.assertEqual(found["level"], "warning")
         self.assertNotIn("cards/", found["message"])
+        self.assertIn(f"rm -r {path}", found["fix"])
+
+    def test_fix_leaves_an_empty_board_folder_for_the_user(self):
+        path = self.board_folder("acme-api")
+        self.assertEqual(self.run_doctor("--fix")["fixed"], [])
+        self.assertFalse((path / "board.toml").exists())
+
+    def test_fix_reports_a_board_toml_that_is_not_a_file(self):
+        path = self.board_folder("acme-api", cards=["t1a2"])
+        (path / "board.toml").mkdir()
+        result = self.run_doctor("--fix", expect=1)
+        self.assertEqual(result["fixed"], [])
+        self.assertTrue((path / "board.toml").is_dir())
+        failed = [f for f in result["findings"] if f["code"] == "board_fix_failed"]
+        self.assertEqual([f["path"] for f in failed], [str(path)])
 
     def test_only_board_folders_are_checked_for_board_toml(self):
         (self.todos / "boards").mkdir(parents=True)
