@@ -198,6 +198,50 @@ class RaceTest(StoreTestCase):
         with self.assertRaises(ArchivedError):
             Racy(self.config).show("tabc")
 
+    def test_show_after_the_resolve_shows_the_archived_card_when_asked(self):
+        self.put("p")
+
+        class Racy(Store):
+            def _resolve(self, ref):
+                located = super()._resolve(ref)
+                Store(self.config).archive(ref)
+                return located
+
+        card = Racy(self.config).show("tabc", archived=True)
+        self.assertEqual((card.ref, card.column, card.archived), ("tabc", "Archive", True))
+
+    def test_an_archive_between_the_two_folder_scans_still_names_the_archive(self):
+        self.put("p")
+
+        class Racy(Store):
+            """The board read drops the card while its folder stays, and the archive lands on the next scan.
+
+            A delete or an unarchive leaves that folder behind, and another process archives it
+            while `_left_the_board` scans.
+            """
+
+            board_reads = 0
+            scanned = []
+
+            def _read(self, path):
+                board = super()._read(path)
+                if not self.board_reads:
+                    self.board_reads += 1
+                    del board.cards["tabc"]
+                    board.file.column("Doing").cards.remove("tabc")
+                return board
+
+            def _places(self, ref, folder):
+                places = super()._places(ref, folder)
+                if folder == "cards" and self.board_reads and places and not self.scanned:
+                    self.scanned.append(ref)
+                    Store(self.config).archive(ref)
+                return places
+
+        with self.assertRaises(ArchivedError) as caught:
+            Racy(self.config).show("tabc")
+        self.assertEqual(str(caught.exception), "tabc is archived. Run `herdboard unarchive tabc` first")
+
     def test_writes_of_a_card_archived_during_the_read_raise_archived(self):
         changes = {
             "edit": lambda store: store.edit("tabc", title="mine"),

@@ -763,6 +763,26 @@ class ErrorTests(CliTestCase):
             data = self.run_json("show", card["ref"], directory=self.plain)
         self.assertEqual((data["card"]["column"], data["card"]["archived"]), ("Archive", True))
 
+    def test_show_of_a_card_archived_after_the_resolve_shows_the_archived_card(self):
+        card = self.run_json("add", "buy milk", directory=self.plain)["card"]
+        with mock.patch.object(Store, "_resolve", self.archive_after_the_resolve()):
+            data = self.run_json("show", card["ref"], directory=self.plain)
+        self.assertEqual((data["card"]["column"], data["card"]["archived"]), ("Archive", True))
+
+    def archive_after_the_resolve(self):
+        """A `Store._resolve` that archives the card from a second store after it found the card."""
+        original = Store._resolve
+        archived = []
+
+        def race(store, ref):
+            located = original(store, ref)
+            if not archived:
+                archived.append(ref)
+                Store(load_config(self.config)).archive(ref)
+            return located
+
+        return race
+
     def archive_during_the_folder_scan(self, ref: str):
         """A `Store._places` that archives `ref` from a second store after its first `cards` scan."""
         original = Store._places

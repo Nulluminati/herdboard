@@ -713,11 +713,14 @@ class Store:
 
         The folder scan found the card, but the fresh `board.toml` no longer lists it:
         another herdboard process archived, deleted or moved it. Scan again to name what
-        holds now, rather than a `KeyError` that the CLI cannot explain.
+        holds now, rather than a `KeyError` that the CLI cannot explain. The `cards` scan
+        runs first, so a card that reaches the archive between the two scans is still
+        named as archived.
         """
+        places = self._places(ref, "cards")
         if self._places(ref, "archive"):
             raise ArchivedError(f"{ref} is archived. Run `herdboard unarchive {ref}` first")
-        if not self._places(ref, "cards"):
+        if not places:
             raise NotFoundError(f"No card {ref}")
         raise ConflictError(f"{path}: {ref} changed on disk; retry")
 
@@ -734,17 +737,21 @@ class Store:
         """A card. With `archived`, also a card from an archive; else an archived card raises."""
         try:
             located = self._resolve(ref)
+            board = self._read(located.path)
+            self._card_in(board, ref)
         except ArchivedError:
             if not archived:
                 raise
-            self._check_unique(ref)
-            path = self._find_archived(ref)
-            if path is None:
-                raise NotFoundError(f"No card {ref}") from None
-            return self._view(path, self._read_card(path / "archive" / ref), None)
-        board = self._read(located.path)
-        self._card_in(board, ref)
+            return self._archived_view(ref)
         return self._board_view(board, ref)
+
+    def _archived_view(self, ref: str) -> CardView:
+        """The archived card `ref`, also for one that reached the archive during the read."""
+        self._check_unique(ref)
+        path = self._find_archived(ref)
+        if path is None:
+            raise NotFoundError(f"No card {ref}") from None
+        return self._view(path, self._read_card(path / "archive" / ref), None)
 
     # Writing
 
