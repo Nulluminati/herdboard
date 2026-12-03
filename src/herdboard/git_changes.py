@@ -7,6 +7,7 @@ count and no error.
 
 from __future__ import annotations
 
+import stat
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -49,12 +50,22 @@ def _git(directory: Path, *args: str) -> str | None:
 
 
 def _untracked_lines(path: Path) -> int | None:
-    """The line count of an untracked text file. None for a binary file, a large file or a read error."""
+    """The line count of an untracked text file. None for a binary file, a large file, a symlink or
+    another file that is not regular, or a read error."""
     try:
-        if path.stat().st_size > MAX_UNTRACKED_BYTES:
+        # stat and the read follow a symlink. A symlink to /dev/zero or to a FIFO reports size 0,
+        # and a read of it never reaches an end of file, so only a regular file is read, and at
+        # most MAX_UNTRACKED_BYTES + 1 of it, so a size 0 device cannot give an unbounded read.
+        if path.is_symlink():
             return None
-        data = path.read_bytes()
+        status = path.stat()
+        if not stat.S_ISREG(status.st_mode) or status.st_size > MAX_UNTRACKED_BYTES:
+            return None
+        with path.open("rb") as handle:
+            data = handle.read(MAX_UNTRACKED_BYTES + 1)
     except OSError:
+        return None
+    if len(data) > MAX_UNTRACKED_BYTES:
         return None
     if b"\0" in data[:BINARY_PROBE]:
         return None

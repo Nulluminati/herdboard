@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -120,6 +121,23 @@ class GitChangesTests(WorktreeCase):
     def test_an_untracked_file_over_one_megabyte_does_not_count(self):
         (self.worktree / "big.txt").write_text("line\n" * 300_000)
         self.assertEqual(git_changes.worktree_changes(self.worktree, "main", "feat/x"), Changes(0, 0, 0))
+
+    def test_an_untracked_symlink_to_an_endless_stream_does_not_count(self):
+        if not Path("/dev/zero").exists():
+            self.skipTest("no /dev/zero on this machine")
+        os.symlink("/dev/zero", self.worktree / "zero")
+        # stat and the read follow the symlink, so a hang blocks its own thread and the test
+        # process never exits; the count runs in a child that the timeout kills instead.
+        probe = (
+            "import sys\n"
+            "from pathlib import Path\n"
+            "from herdboard.git_changes import worktree_changes\n"
+            "print(worktree_changes(Path(sys.argv[1]), 'main', 'feat/x'))\n"
+        )
+        found = subprocess.run(
+            [sys.executable, "-c", probe, str(self.worktree)], capture_output=True, text=True, timeout=15
+        )
+        self.assertEqual(found.stdout.strip(), "Changes(added=0, removed=0, files=0)")
 
     def test_a_worktree_with_no_changes_gives_zero_counts(self):
         self.assertEqual(git_changes.worktree_changes(self.worktree, "main", "feat/x"), Changes(0, 0, 0))
