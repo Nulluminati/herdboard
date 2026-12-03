@@ -307,6 +307,26 @@ class LensTests(FactoryTestCase):
         # A heading that only starts with the same letters is another section.
         self.assertEqual(factory.count_confirmed("## Confirmed problemsets\n- a.py:1: bug.\n"), 0)
 
+    def test_a_heading_at_another_level_in_bold_or_with_punctuation_opens_its_section(self):
+        for confirmed, risks in [
+            ("### Confirmed problems (2)", "### Risks and questions (1)"),
+            ("#### Confirmed problems", "#### Risks and questions"),
+            ("# Confirmed problems (2)", "# Risks and questions (1)"),
+            ("**Confirmed problems (2)**", "**Risks and questions (1)**"),
+            ("### **Confirmed problems:**", "### **Risks and questions:**"),
+            ("## Confirmed problems.", "## Risks and questions."),
+            ("## Confirmed problems, must fix", "## Risks and questions, answer these"),
+            ("**Confirmed problems.**", "**Risks and questions!**"),
+            ("### Confirmed problems;", "### Risks and questions;"),
+        ]:
+            with self.subTest(heading=confirmed):
+                text = f"{confirmed}\n- [high] a.py:1: bug.\n- [low] a.py:2: leak.\n\n{risks}\n- a.py:3: why?\n"
+                self.assertEqual((factory.count_confirmed(text), factory.count_questions(text)), (2, 1))
+        # Only a heading that names a findings section ends one: another heading level stays inside it.
+        self.assertEqual(factory.count_confirmed("### Confirmed problems\n### Detail\n- a.py:1: bug.\n"), 1)
+        bold_note = "### Confirmed problems (2)\n**Note:** see below\n- a.py:1: bug.\n"
+        self.assertEqual(factory.count_confirmed(bold_note), 1)
+
     def test_a_verification_limits_heading_ends_a_section_in_any_style(self):
         for heading in [
             "## Verification limits",
@@ -736,6 +756,17 @@ class WorkerTests(FactoryTestCase):
         self.assertEqual(self.wait(), 0, self.errors.getvalue())
         self.assertIn("Factory: round 1 had no findings, approver next.", self.log())
         self.assertEqual(self.fake.prompts, [])
+
+    def test_a_confirmed_problems_heading_at_another_level_reaches_the_builder(self):
+        factory.update(self.card.ref, self.folder, rounds=1)
+        self.fake.findings["code"] = "### Confirmed problems (1)\n- [high] a.txt:1: bug.\n"
+        self.builder_fixes()
+        self.assertEqual(self.wait(), 0, self.errors.getvalue())
+        log = self.log()
+        self.assertIn("Factory round 1 of 1: 1 confirmed problems (code 1), 0 questions.", log)
+        self.assertNotIn("had no confirmed problems", log)
+        self.assertEqual(len(self.fake.prompts), 1)
+        self.assertIn("- [high] a.txt:1: bug.", (self.folder / "round-1" / "findings.md").read_text())
 
     def test_the_same_head_goes_to_the_approver(self):
         self.fake.findings["code"] = "## Confirmed problems\n- [high] a.txt:1: bug.\n"

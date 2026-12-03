@@ -139,12 +139,17 @@ def approver_kind(config, builder: str) -> str:
     return config.factory_approver or REVIEWERS[builder]
 
 
+# The marks that may follow a findings section's name in its heading: `## Confirmed problems.`.
+_HEADING_SUFFIXES = " (:-,.,!?;\u2013\u2014"
+
+
 def _is_heading(line: str) -> bool:
-    """A section boundary: a `## ` heading, a findings section's heading in any style,
+    """A section boundary: a `## ` heading, a findings section's heading at any level or in any style,
     or a lens's `# <lens>` heading in a merged round file.
 
-    Another `#` line, such as a note or a shell comment, stays inside its section."""
-    if line.startswith("## ") or heading_text(line) in FINDINGS_HEADINGS:
+    Another `#` line, such as a note or a shell comment, a `### Detail` line and a bold note
+    stay inside their section."""
+    if line.startswith("## ") or any(_opens(line, heading) for heading in FINDINGS_HEADINGS):
         return True
     words = line[2:].split() if line.startswith("# ") else []
     return bool(words) and words[0] in LENSES
@@ -153,10 +158,10 @@ def _is_heading(line: str) -> bool:
 def _opens(line: str, heading: str) -> bool:
     """True when a heading line names the `heading` section, alone or with more words after it.
 
-    `## Confirmed problems (2)`, `## Confirmed problems found` and `## Confirmed problems - must fix`
-    all open "Confirmed problems"."""
+    `## Confirmed problems (2)`, `## Confirmed problems found` and `## Confirmed problems, must fix`
+    all open "Confirmed problems". A trailing `.,!?;` after the name does not get in the way."""
     text, name = heading_text(line), heading.casefold()
-    return text == name or text.startswith(tuple(name + mark for mark in " (:-\u2013\u2014"))
+    return text == name or text.startswith(tuple(name + mark for mark in _HEADING_SUFFIXES))
 
 
 def _section(text: str, heading: str) -> list[str]:
