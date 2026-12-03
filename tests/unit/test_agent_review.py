@@ -456,6 +456,12 @@ class RequestTests(AgentReviewTestCase):
         findings.write_bytes(b"## Confirmed problems\n- a.py:1: bad byte \xff.\n")
         self.assertEqual(agent_review._count_findings(findings), 1)
 
+    def test_a_findings_file_that_starts_with_a_byte_order_mark_keeps_its_first_heading(self):
+        findings = self.root / "findings.md"
+        findings.write_text("\ufeff## Confirmed problems\n- a.py:1: bug.\n- a.py:2: leak.\n", encoding="utf-8")
+        self.assertEqual(agent_review._count_findings(findings), 2)
+        self.assertEqual(agent_review.heading_text("\ufeff## Confirmed problems"), "confirmed problems")
+
     def test_the_request_separates_proof_concerns_and_limits(self):
         record = {"ref": self.card.ref, "worktree_path": str(self.repo), "branch": "test"}
         text = agent_review.request_text(self.card, record, "main", self.root, [])

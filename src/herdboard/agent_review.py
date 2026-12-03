@@ -471,11 +471,16 @@ def _wait_for_findings(findings: Path, pane: str, kind: str) -> None:
         time.sleep(POLL_SECONDS)
 
 
+# A byte order mark: an editor that writes "UTF-8 with BOM" puts this mark first. It is valid UTF-8,
+# so a read keeps it as the first character of the first line. herdboard ignores it, as it ignores `#`.
+BOM = "\ufeff"
+
+
 def heading_text(line: str) -> str:
-    """A heading's text without its `#`s, `*` or `_` emphasis, spaces, trailing colon or case.
+    """A heading's text without its `#`s, a byte order mark, `*` or `_` emphasis, spaces, trailing colon or case.
 
     `## Confirmed problems:`, `# Confirmed problems` and `**Confirmed problems**` all give `confirmed problems`."""
-    return line.strip().lstrip("#").strip(" \t*_").rstrip(":").strip(" \t*_").casefold()
+    return line.strip().lstrip("#" + BOM).strip(" \t*_").rstrip(":").strip(" \t*_").casefold()
 
 
 # The marks that may follow a findings section's name in a heading: `## Confirmed problems.`.
@@ -521,6 +526,7 @@ def is_section_heading(line: str) -> bool:
     A plain line is a heading only as a findings name alone or with one trailing mark, so a wrapped
     detail line `Confirmed problems from round 1 may return.` stays inside its section.
     A `#` note, a `### Detail` line and a bold note stay inside their section too."""
+    line = line.lstrip(BOM)
     if line.startswith("## "):
         return True
     if line.startswith("# "):

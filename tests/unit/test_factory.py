@@ -307,6 +307,22 @@ class LensTests(FactoryTestCase):
         # A heading that only starts with the same letters is another section.
         self.assertEqual(factory.count_confirmed("## Confirmed problemsets\n- a.py:1: bug.\n"), 0)
 
+    def test_a_byte_order_mark_does_not_hide_the_first_heading(self):
+        findings = (
+            "\ufeff## Confirmed problems\n- [high] a.py:1: bug.\n- [low] a.py:2: leak.\n\n"
+            "## Risks and questions\n- a.py:3: why?\n"
+        )
+        self.assertEqual((factory.count_confirmed(findings), factory.count_questions(findings)), (2, 1))
+        # The agent review count and the factory count agree on the same file.
+        path = self.root / "findings.md"
+        path.write_text("\ufeff## Confirmed problems\n- [high] a.py:1: bug.\n- [low] a.py:2: leak.\n", encoding="utf-8")
+        self.assertEqual(agent_review._count_findings(path), 2)
+        # A heading with more words after the name still opens its section.
+        self.assertEqual(
+            factory.count_confirmed("\ufeff## Confirmed problems (2)\n- a.py:1: bug.\n- a.py:2: leak.\n"), 2
+        )
+        self.assertEqual(factory.count_questions("\ufeff## Risks and questions: 1\n- a.py:3: why?\n"), 1)
+
     def test_a_wrapped_line_that_starts_with_a_section_name_is_prose(self):
         risks = (
             "## Risks and questions\n- a.py:1: is the timeout per attempt?\n"
@@ -693,6 +709,21 @@ class RoundTests(FactoryTestCase):
         self.assertNotIn("This lens failed: The pi reviewer", merged)
         self.assertIn("This lens failed: The codex reviewer", merged)
 
+    def test_a_byte_order_mark_in_one_lens_is_not_in_the_merged_findings(self):
+        self.write_plan(verified_plan(lenses="code"))
+        self.start_factory()
+        self.commit(self.worktree, "a.txt", "a\n", "feat: a")
+        self.fake.reviewer_states["code"] = ["working"] * 5
+        review = factory.run_round(self.store, self.card.ref, self.record(), self.card, 1)
+        findings = self.folder / "round-1" / "code" / "findings.md"
+        findings.write_text("\ufeff## Confirmed problems\n- a.txt:1: bug.\n- a.txt:2: leak.\n", encoding="utf-8")
+        with patch.object(factory, "REVIEW_TIMEOUT_SECONDS", 0):
+            result = factory.wait_round(self.card.ref, self.folder, review)
+        self.assertEqual((result["confirmed"], result["failures"]), (2, {}))
+        merged = (self.folder / "round-1" / "findings.md").read_text(encoding="utf-8")
+        self.assertIn("- a.txt:1: bug.", merged)
+        self.assertNotIn("\ufeff", merged)
+
     def test_a_byte_that_is_not_utf8_in_one_lens_is_replaced_in_the_merged_findings(self):
         self.write_plan(verified_plan(lenses="code"))
         self.start_factory()
@@ -780,6 +811,17 @@ class WorkerTests(FactoryTestCase):
     def test_a_confirmed_problems_heading_at_another_level_reaches_the_builder(self):
         factory.update(self.card.ref, self.folder, rounds=1)
         self.fake.findings["code"] = "### Confirmed problems (1)\n- [high] a.txt:1: bug.\n"
+        self.builder_fixes()
+        self.assertEqual(self.wait(), 0, self.errors.getvalue())
+        log = self.log()
+        self.assertIn("Factory round 1 of 1: 1 confirmed problems (code 1), 0 questions.", log)
+        self.assertNotIn("had no confirmed problems", log)
+        self.assertEqual(len(self.fake.prompts), 1)
+        self.assertIn("- [high] a.txt:1: bug.", (self.folder / "round-1" / "findings.md").read_text())
+
+    def test_a_byte_order_mark_does_not_hide_the_confirmed_problems_from_the_builder(self):
+        factory.update(self.card.ref, self.folder, rounds=1)
+        self.fake.findings["code"] = "\ufeff## Confirmed problems\n- [high] a.txt:1: bug.\n"
         self.builder_fixes()
         self.assertEqual(self.wait(), 0, self.errors.getvalue())
         log = self.log()
@@ -1111,6 +1153,19 @@ class GateTests(FactoryTestCase):
         self.assertEqual(factory.verdict_of("`Verdict:` changes needed\n"), "changes needed")
         self.assertEqual(factory.verdict_of("Verdict: `changes needed`.\n"), "changes needed")
         self.assertEqual(factory.verdict_of("`Looks good`\n"), "unknown")
+
+    def test_the_verdict_does_not_depend_on_a_byte_order_mark(self):
+        self.assertEqual(factory.verdict_of("\ufeffVerdict: approve\n"), "approve")
+        self.assertEqual(factory.verdict_of("\ufeff## Verdict: changes needed\n"), "changes needed")
+        self.assertEqual(factory.verdict_of("\ufeffLooks good.\n"), "unknown")
+
+    def test_a_byte_order_mark_in_the_verdict_keeps_the_approval(self):
+        self.fake.verdict = "\ufeffVerdict: approve\n\n## Plan steps not done\nNone.\n"
+        self.write_evidence()
+        message, text = self.finish()
+        self.assertEqual(message, "Factory done: approve.")
+        self.assertTrue(text.startswith("Verdict: approve\n"), text)
+        self.assertNotIn("\ufeff", text)
 
     def test_a_markdown_verdict_keeps_the_approval(self):
         self.fake.verdict = "## Verdict: **approve**\n\n## Plan steps not done\nNone.\n"

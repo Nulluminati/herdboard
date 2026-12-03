@@ -26,6 +26,7 @@ from pathlib import Path
 from . import activity, attachments, verification
 from . import start as start_module
 from .agent_review import (
+    BOM,
     REVIEW_COMMAND_RULES,
     REVIEWERS,
     FindingBullets,
@@ -485,7 +486,7 @@ def wait_round(ref, state_folder: Path, review: dict, store=None) -> dict:
         if lens in failures:
             sections += [f"# {lens}", "", f"This lens failed: {failures[lens]}", ""]
             continue
-        text = (round_folder / lens / "findings.md").read_text(encoding="utf-8", errors="replace").strip()
+        text = (round_folder / lens / "findings.md").read_text(encoding="utf-8-sig", errors="replace").strip()
         counts[lens] = (count_confirmed(text), count_questions(text))
         sections += [f"# {lens} ({entry['kind']})", "", text, ""]
     (round_folder / "findings.md").write_text("\n".join(sections), encoding="utf-8")
@@ -775,11 +776,11 @@ Finish writing the complete verdict file before you end your turn. Do not wait f
 
 
 def verdict_of(text: str) -> str:
-    """The verdict on the first line, without its case, Markdown marks or trailing period.
+    """The verdict on the first line, without its case, a byte order mark, Markdown marks or trailing period.
 
     `Verdict: approve`, `## Verdict: approve`, `**Verdict:** approve`, `Verdict: _approve_.` and
     ``Verdict: `approve` `` all give `approve`."""
-    first = text.strip().splitlines()[0].strip().lstrip("#").strip(" \t*_`") if text.strip() else ""
+    first = text.strip().splitlines()[0].strip().lstrip("#" + BOM).strip(" \t*_`") if text.strip() else ""
     found = re.match(r"verdict[*_`]*:[*_`]*\s*(.+)", first, re.IGNORECASE)
     if not found:
         return "unknown"
@@ -947,7 +948,7 @@ def run_approver(store, ref, record, card, writer=None) -> dict:
     update(ref, folder, panes=[])
     if error is not None:
         return {"stopped": False, "error": error}
-    text = verdict_file.read_text(encoding="utf-8", errors="replace")
+    text = verdict_file.read_text(encoding="utf-8-sig", errors="replace")
     if not policy:
         attachments.add(store, ref, verdict_file, name=VERDICT_NAME)
         return {"stopped": False, "verdict": verdict_of(text)}
