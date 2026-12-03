@@ -1,5 +1,6 @@
 import fcntl
 import os
+import shutil
 import threading
 import time
 from unittest import mock
@@ -159,6 +160,71 @@ class ReadTest(StoreTestCase):
         (path / "board.toml").write_text(self.board_text(path).replace("format = 1", "format = 9"))
         with self.assertRaises(FormatError):
             self.store.list_cards()
+
+
+class RaceTest(StoreTestCase):
+    """Another process takes the card off the board between the folder scan and the board read."""
+
+    def racing(self, act) -> Store:
+        """A store whose first `cards` scan is followed by `act` on a second store."""
+        ran = []
+
+        class Racy(Store):
+            def _places(self, ref, folder):
+                places = super()._places(ref, folder)
+                if folder == "cards" and places and not ran:
+                    ran.append(ref)
+                    act(Store(self.config))
+                return places
+
+        return Racy(self.config)
+
+    def test_show_of_a_card_archived_during_the_read_raises_archived(self):
+        self.put("p")
+        with self.assertRaises(ArchivedError) as caught:
+            self.racing(lambda other: other.archive("tabc")).show("tabc")
+        self.assertEqual(caught.exception.code, "archived")
+        self.assertEqual(str(caught.exception), "tabc is archived. Run `herdboard unarchive tabc` first")
+
+    def test_show_after_the_resolve_raises_archived(self):
+        self.put("p")
+
+        class Racy(Store):
+            def _resolve(self, ref):
+                located = super()._resolve(ref)
+                Store(self.config).archive(ref)
+                return located
+
+        with self.assertRaises(ArchivedError):
+            Racy(self.config).show("tabc")
+
+    def test_writes_of_a_card_archived_during_the_read_raise_archived(self):
+        changes = {
+            "edit": lambda store: store.edit("tabc", title="mine"),
+            "move": lambda store: store.move("tabc", "Done"),
+            "done": lambda store: store.done("tabc"),
+            "delete": lambda store: store.delete("tabc"),
+            "todo_snapshot": lambda store: store.todo_snapshot("tabc"),
+        }
+        for name, change in changes.items():
+            with self.subTest(name=name), self.assertRaises(ArchivedError):
+                shutil.rmtree(self.todos / "boards" / "p", ignore_errors=True)
+                self.put("p")
+                change(self.racing(lambda other: other.archive("tabc")))
+
+    def test_a_card_deleted_during_the_read_raises_not_found(self):
+        self.put("p")
+        with self.assertRaises(NotFoundError) as caught:
+            self.racing(lambda other: other.delete("tabc")).show("tabc")
+        self.assertEqual(caught.exception.code, "not_found")
+
+    def test_a_card_moved_to_another_board_during_the_read_raises_conflict(self):
+        self.put("p")
+        target = self.put("q", [("Todo", [])])
+        with self.assertRaises(ConflictError) as caught:
+            self.racing(lambda other: other.move_to_board("tabc", target)).show("tabc")
+        self.assertEqual(caught.exception.code, "conflict")
+        self.assertEqual(str(caught.exception), f"{self.todos / 'boards' / 'p'}: tabc changed on disk; retry")
 
 
 class OldFormatTest(StoreTestCase):

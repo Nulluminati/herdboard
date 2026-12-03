@@ -107,6 +107,7 @@ herdboard finds a repository's board from its `origin` remote, as `host/owner/re
 - Agents and scripts change boards only through the CLI.
 - Every write takes one lock for the store (`<todos_dir>/.herdboard.lock`), reads the files again, and replaces each file in one step. When the card changed since the command read it, the command stops with exit code 2. Changes to other cards stay.
 - A text editor does not use the lock. The check above catches most conflicts with an edit by hand.
+- A command finds a card before it takes the lock. When another process archives, deletes or moves the card during that read, the command reports the card as archived or missing, or asks for a retry.
 - Multi-file changes write in an order that leaves no lost card after a crash. A crash can leave a card folder that no column lists. The board shows such a card in the first column, and `doctor --fix` adds it to that column.
 
 ## Files outside the board

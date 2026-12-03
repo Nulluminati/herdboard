@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from herdboard import activity, cli, start
+from herdboard.config import load_config
 from herdboard.model import ConflictError, IoError
 from herdboard.store import Store
 from support.git_env import isolated
@@ -734,6 +735,47 @@ class ErrorTests(CliTestCase):
             self.assertEqual(data["error"]["code"], "conflict")
             _, err = self.run_cli("done", card["ref"], directory=self.plain, expect=2)
             self.assertEqual(err, "herdboard: card changed\n")
+
+    def test_edit_of_a_card_archived_during_the_read_is_an_error_object(self):
+        card = self.run_json("add", "buy milk", directory=self.plain)["card"]
+        with mock.patch.object(Store, "_places", self.archive_during_the_folder_scan(card["ref"])):
+            data = self.run_json("edit", card["ref"], "--title", "mine", directory=self.plain, expect=1)
+        self.assertEqual(
+            data,
+            {
+                "error": {
+                    "code": "archived",
+                    "message": f"{card['ref']} is archived. Run `herdboard unarchive {card['ref']}` first",
+                }
+            },
+        )
+
+    def test_move_of_a_card_archived_during_the_read_is_one_line_of_text(self):
+        card = self.run_json("add", "buy milk", directory=self.plain)["card"]
+        with mock.patch.object(Store, "_places", self.archive_during_the_folder_scan(card["ref"])):
+            out, err = self.run_cli("move", card["ref"], "Done", directory=self.plain, expect=1)
+        self.assertEqual(out, "")
+        self.assertEqual(err, f"herdboard: {card['ref']} is archived. Run `herdboard unarchive {card['ref']}` first\n")
+
+    def test_show_of_a_card_archived_during_the_read_shows_the_archived_card(self):
+        card = self.run_json("add", "buy milk", directory=self.plain)["card"]
+        with mock.patch.object(Store, "_places", self.archive_during_the_folder_scan(card["ref"])):
+            data = self.run_json("show", card["ref"], directory=self.plain)
+        self.assertEqual((data["card"]["column"], data["card"]["archived"]), ("Archive", True))
+
+    def archive_during_the_folder_scan(self, ref: str):
+        """A `Store._places` that archives `ref` from a second store after its first `cards` scan."""
+        original = Store._places
+        archived = []
+
+        def race(store, ref, folder):
+            places = original(store, ref, folder)
+            if folder == "cards" and places and not archived:
+                archived.append(ref)
+                Store(load_config(self.config)).archive(ref)
+            return places
+
+        return race
 
     def test_non_utf8_board_is_io_error(self):
         self.run_cli("add", "x", directory=self.plain)

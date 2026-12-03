@@ -25,7 +25,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NoReturn
 
 from . import card_file
 from .card_file import BoardFile, CardFile, ColumnFile
@@ -698,8 +698,28 @@ class Store:
         self._check_unique(ref)
         path = places[0].parent.parent
         board = self._read(path)
-        card = board.cards[ref]
+        card = self._card_in(board, ref)
         return _Located(path, ref, board.column_of(ref).name, card.text)
+
+    def _card_in(self, board: _Board, ref: str) -> _Card:
+        """The card in a board read. A managed error when another process took it off meanwhile."""
+        card = board.cards.get(ref)
+        if card is None:
+            self._left_the_board(ref, board.path)
+        return card
+
+    def _left_the_board(self, ref: str, path: Path) -> NoReturn:
+        """Raise the managed error for a card that left the board between the scan and the read.
+
+        The folder scan found the card, but the fresh `board.toml` no longer lists it:
+        another herdboard process archived, deleted or moved it. Scan again to name what
+        holds now, rather than a `KeyError` that the CLI cannot explain.
+        """
+        if self._places(ref, "archive"):
+            raise ArchivedError(f"{ref} is archived. Run `herdboard unarchive {ref}` first")
+        if not self._places(ref, "cards"):
+            raise NotFoundError(f"No card {ref}")
+        raise ConflictError(f"{path}: {ref} changed on disk; retry")
 
     def _find_archived(self, ref: str) -> Path | None:
         """The board whose archive has the card `ref`, or None."""
@@ -722,7 +742,9 @@ class Store:
             if path is None:
                 raise NotFoundError(f"No card {ref}") from None
             return self._view(path, self._read_card(path / "archive" / ref), None)
-        return self._board_view(self._read(located.path), ref)
+        board = self._read(located.path)
+        self._card_in(board, ref)
+        return self._board_view(board, ref)
 
     # Writing
 
