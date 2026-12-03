@@ -84,6 +84,35 @@ def _card_folders(path: Path, folder: str, findings: list) -> dict[str, CardFile
     return found
 
 
+def board_folders_without_toml(store) -> tuple[list[Path], list]:
+    """The board folders that have no `board.toml`, so no command reads the cards they hold."""
+    try:
+        entries = sorted(store.boards_dir.iterdir())
+    except FileNotFoundError:
+        return [], []
+    except OSError as error:
+        return [], [finding("error", "board_invalid", f"cannot read: {error}", store.boards_dir)]
+    return [
+        entry
+        for entry in entries
+        if not entry.name.startswith(".") and entry.is_dir() and not (entry / BOARD_FILE).is_file()
+    ], []
+
+
+def _card_folder_ids(path: Path, folder: str) -> list[str]:
+    """The names of the card folders under `folder` (`cards` or `archive`) of a board folder."""
+    try:
+        entries = sorted((path / folder).iterdir())
+    except OSError:
+        return []
+    return [entry.name for entry in entries if not entry.name.startswith(".") and entry.is_dir()]
+
+
+def _held_cards(path: Path) -> list[str]:
+    """The card folders under `cards/` and `archive/` of a board folder, as `folder/id`."""
+    return [f"{folder}/{card_id}" for folder in ("cards", "archive") for card_id in _card_folder_ids(path, folder)]
+
+
 def read_boards(store):
     boards, findings = {}, []
     try:
@@ -92,6 +121,20 @@ def read_boards(store):
         return boards, [
             finding("error", "old_format", str(error), store.config.todos_dir, fix="herdboard convert-store")
         ]
+    missing, read_errors = board_folders_without_toml(store)
+    findings += read_errors
+    for path in missing:
+        held = _held_cards(path)
+        cards = f" No command reads its cards: {', '.join(held)}." if held else ""
+        findings.append(
+            finding(
+                "error",
+                "board_missing",
+                f"Board folder has no board.toml, so herdboard ignores it.{cards}",
+                path,
+                fix="herdboard doctor --fix",
+            )
+        )
     for path in store.board_paths():
         board_path = path / BOARD_FILE
         try:
@@ -183,25 +226,41 @@ def repaired_columns(board) -> list[list[str]]:
     return columns
 
 
-def fix_lists(store, before):
-    """Repair the card lists of `board.toml` under the lock. Returns what changed and any errors."""
-    planned = [
-        path for path, board in before.items() if repaired_columns(board) != [c.cards for c in board.file.columns]
-    ]
-    if not planned:
+def _needs_repair(board) -> bool:
+    """True when the column lists of `board.toml` differ from the card folders on disk."""
+    return repaired_columns(board) != [column.cards for column in board.file.columns]
+
+
+def fix_store(store, before, missing):
+    """Write the missing `board.toml` files and repair the card lists, under the lock.
+
+    A board written here lists its cards in the first column. Returns what changed and any errors.
+    """
+    if not missing and not any(_needs_repair(board) for board in before.values()):
         return [], []
     fixed, findings = [], []
     with store._lock():
-        boards, _ = read_boards(store)
-        for path in planned:
-            board = boards.get(path)
-            if board is None:
+        for path in missing:
+            if (path / BOARD_FILE).exists():
                 continue
-            old = [list(column.cards) for column in board.file.columns]
+            file = card_file.new_board(store.config.columns)
+            cards = [card_id for card_id in _card_folder_ids(path, "cards") if is_card_id(card_id)]
+            if cards and file.columns:
+                file.columns[0].cards = cards
+            try:
+                store._write_file(path / BOARD_FILE, card_file.dump_board(file).encode("utf-8"))
+            except HerdboardError as error:
+                findings.append(finding("error", "board_fix_failed", str(error), path))
+            else:
+                fixed.append(
+                    {"path": str(path / BOARD_FILE), "message": "Wrote a board.toml with the configured columns."}
+                )
+        boards, _ = read_boards(store)
+        for path, board in boards.items():
+            if not _needs_repair(board):
+                continue
             for column, cards in zip(board.file.columns, repaired_columns(board), strict=True):
                 column.cards = cards
-            if old == [column.cards for column in board.file.columns]:
-                continue
             try:
                 store._write_file(path / BOARD_FILE, card_file.dump_board(board.file).encode("utf-8"))
             except HerdboardError as error:
@@ -675,7 +734,8 @@ def diagnose(path=None, *, repair=False, offline=False):
         findings.extend(check_config_keys(path))
         boards, read_errors = read_boards(store)
         if repair:
-            fixed, repair_errors = fix_lists(store, boards)
+            missing, _ = board_folders_without_toml(store)
+            fixed, repair_errors = fix_store(store, boards, missing)
             findings.extend(repair_errors)
             boards, read_errors = read_boards(store)
         findings.extend(read_errors)

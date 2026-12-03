@@ -91,6 +91,7 @@ herdboard shows the result and asks before it writes. The original file does not
 `herdboard doctor` reports problems with a level, a code and a fix when there is one. It checks:
 
 - Boards and card files that do not parse, duplicate card IDs, and two boards with the same repository
+- Board folders that have no `board.toml`, and the card folders under them that no command can read
 - Cards that `board.toml` lists twice or does not list, listed cards without a folder, and the done column
 - Old Markdown boards that `convert-store` did not convert yet, and config keys that herdboard no longer reads
 - The config file, and Linear links, labels, pinned issues and the API key
@@ -100,4 +101,4 @@ herdboard shows the result and asks before it writes. The original file does not
 - Whether `herdr` and `gh` are on the path
 - Whether `hunk` is on the path and has the `hunk-gh-review` extension. These are warnings: the board works without them
 
-`--fix` repairs the card lists of `board.toml`: it removes a duplicate entry and an entry without a card folder, and adds a card folder that no column lists to the first column. `--offline` skips the Linear checks. `doctor` never changes Linear.
+`--fix` repairs the card lists of `board.toml`: it removes a duplicate entry and an entry without a card folder, and adds a card folder that no column lists to the first column. It also writes a `board.toml` for a board folder that has none, with the configured columns and the cards it holds in the first column. `--offline` skips the Linear checks. `doctor` never changes Linear.

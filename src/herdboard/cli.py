@@ -509,7 +509,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = command("doctor", "check boards, configuration, Linear links and state")
     sub.add_argument(
-        "--fix", action="store_true", help="repair the card lists in board.toml: missing, repeated and orphan cards"
+        "--fix",
+        action="store_true",
+        help="repair board.toml: write a missing one, and fix the card lists (missing, repeated and orphan cards)",
     )
     sub.add_argument("--offline", action="store_true", help="skip Linear checks")
 

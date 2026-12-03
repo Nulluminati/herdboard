@@ -63,6 +63,16 @@ class DoctorTests(unittest.TestCase):
                 (path / folder / card_id / "card.md").write_text(f'+++\ntitle = "Card {card_id}"\n+++\n')
         return path
 
+    def board_folder(self, name, cards=(), archive=()):
+        """A board folder with no `board.toml`, as a bad merge or a hand move leaves it."""
+        path = self.todos / "boards" / name
+        path.mkdir(parents=True, exist_ok=True)
+        for folder, ids in (("cards", cards), ("archive", archive)):
+            for card_id in ids:
+                (path / folder / card_id).mkdir(parents=True, exist_ok=True)
+                (path / folder / card_id / "card.md").write_text(f'+++\ntitle = "Card {card_id}"\n+++\n')
+        return path
+
     def lists(self, path):
         """The card lists of the columns in a board folder."""
         return [column["cards"] for column in tomllib.loads((path / "board.toml").read_text())["column"]]
@@ -144,6 +154,46 @@ class DoctorTests(unittest.TestCase):
         self.assertIn("tgon", found["card_missing"]["message"])
         self.assertEqual(found["card_orphan"]["path"], str(path / "cards" / "t456"))
         self.assertTrue(all(f["fix"] == "herdboard doctor --fix" for f in found.values()))
+
+    def test_a_board_folder_without_board_toml_is_an_error(self):
+        path = self.board_folder("acme-api", cards=["t1a2"], archive=["t3b4"])
+        (found,) = self.findings("board_missing", expect=1)
+        self.assertEqual(found["level"], "error")
+        self.assertEqual(found["path"], str(path))
+        self.assertIn("cards/t1a2", found["message"])
+        self.assertIn("archive/t3b4", found["message"])
+        self.assertEqual(found["fix"], "herdboard doctor --fix")
+
+    def test_a_board_folder_without_cards_reports_no_card_folders(self):
+        self.board_folder("acme-api")
+        (found,) = self.findings("board_missing", expect=1)
+        self.assertNotIn("cards/", found["message"])
+
+    def test_only_board_folders_are_checked_for_board_toml(self):
+        (self.todos / "boards").mkdir(parents=True)
+        (self.todos / "boards" / "notes.txt").write_text("not a board\n")
+        (self.todos / "boards" / ".cache").mkdir()
+        self.assertEqual(self.findings("board_missing"), [])
+
+    def test_fix_writes_the_missing_board_and_lists_its_cards(self):
+        path = self.board_folder("acme-api", cards=["t1a2"])
+        result = self.run_doctor("--fix")
+        self.assertEqual([f["path"] for f in result["fixed"]], [str(path / "board.toml")])
+        self.assertEqual(self.lists(path), [["t1a2"], [], [], [], []])
+        self.assertFalse(
+            [f for f in result["findings"] if f["code"] in ("board_missing", "card_orphan")], result["findings"]
+        )
+        self.assertEqual(self.run_doctor("--fix")["fixed"], [])
+
+    def test_fix_reports_a_missing_board_it_cannot_write(self):
+        path = self.board_folder("acme-api", cards=["t1a2"])
+        with patch.object(Store, "_write_file", side_effect=IoError("write failed")):
+            result = self.run_doctor("--fix", expect=1)
+        self.assertEqual(result["fixed"], [])
+        self.assertFalse((path / "board.toml").exists())
+        self.assertTrue(
+            any(f["code"] == "board_fix_failed" and "write failed" in f["message"] for f in result["findings"])
+        )
 
     def test_duplicate_ids_across_boards_and_archive(self):
         self.board()
