@@ -394,6 +394,9 @@ def validate_report(evidence_dir: Path, *, run_id: str, contract: Contract, head
     problems: list[str] = []
     statuses: dict[str, str] = {}
     files: dict[str, str] = {}
+    # Checks whose duplicate result was already reported. A bare substring test over the problem text
+    # would also match another check whose ID starts with this one, such as `unit` in `unit2`.
+    duplicates: set[str] = set()
     if dirty:
         names = ", ".join(line[3:] for line in dirty)
         problems.append(f"The worktree has uncommitted or untracked changes: {names}. Commit them, then check again.")
@@ -435,6 +438,7 @@ def validate_report(evidence_dir: Path, *, run_id: str, contract: Contract, head
             continue
         if check_id in statuses:
             problems.append(f"The report has two results for check {check_id}.")
+            duplicates.add(check_id)
             continue
         status = _word(entry.get("status"))
         if status not in STATUSES:
@@ -483,7 +487,7 @@ def validate_report(evidence_dir: Path, *, run_id: str, contract: Contract, head
                 break
             files[name] = digest(_read_bounded(found, MAX_EVIDENCE_BYTES))
     for check_id in contract.check_ids:
-        if check_id not in statuses and not any(f"check {check_id}" in problem for problem in problems):
+        if check_id not in statuses and check_id not in duplicates:
             problems.append(f"The report has no result for check {check_id}.")
     return Report(problems, statuses, files, report)
 
@@ -518,6 +522,9 @@ def changed_since(report: Report, evidence_dir: Path, subject: str = "The eviden
 def _approval_problems(contract: Contract, report: Report, approval, verdict: str):
     """The problems of `approval.json`, the exceptions that it grants, and the criteria found unsatisfied."""
     problems, exceptions, unsatisfied = [], {}, []
+    # Criteria whose duplicate outcome was already reported. A bare substring test over the problem text
+    # would also match another criterion whose ID starts with this one, such as `AC1` in `AC10`.
+    duplicates = set()
     if isinstance(approval.get("version"), bool) or approval.get("version") != VERSION:
         problems.append(f"{APPROVAL_NAME} version must be {VERSION}.")
     stated = approval.get("verdict")
@@ -540,12 +547,13 @@ def _approval_problems(contract: Contract, report: Report, approval, verdict: st
             problems.append(f"{where} names unknown criterion {name}.")
         elif name in outcomes:
             problems.append(f"{APPROVAL_NAME} has two outcomes for criterion {name}.")
+            duplicates.add(name)
         elif _word(entry.get("outcome")) not in OUTCOMES:
             problems.append(f"{where}.outcome {json.dumps(entry.get('outcome'))} must be satisfied or unsatisfied.")
         else:
             outcomes[name] = _word(entry["outcome"])
     for name in contract.criterion_ids:
-        if name not in outcomes and not any(f"criterion {name}" in problem for problem in problems):
+        if name not in outcomes and name not in duplicates:
             problems.append(f"{APPROVAL_NAME} has no outcome for criterion {name}.")
         elif outcomes.get(name) == "unsatisfied":
             unsatisfied.append(name)

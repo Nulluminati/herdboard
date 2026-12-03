@@ -19,6 +19,19 @@ from support.herdboard_verification import CONTRACT, approval, block, contract, 
 HEAD = "a" * 40
 
 
+def colliding_contract():
+    """A contract whose IDs collide by prefix: checks `unit` and `unit2`, criteria `AC1` and `AC10`."""
+    criteria = [
+        {**CONTRACT["criteria"][0], "id": "AC1"},
+        {**CONTRACT["criteria"][1], "id": "AC10"},
+    ]
+    checks = [
+        {**CONTRACT["checks"][0], "criteria": ["AC1", "AC10"]},
+        {**CONTRACT["checks"][1], "id": "unit2", "criteria": ["AC1"]},
+    ]
+    return verification.Contract.from_dict(contract(criteria=criteria, checks=checks))
+
+
 class ContractTests(unittest.TestCase):
     def parse(self, text):
         return verification.parse_contract(text)
@@ -213,6 +226,22 @@ class ReportTests(EvidenceTestCase):
                 shutil.rmtree(self.evidence, ignore_errors=True)
                 self.report(results=results)
                 self.assertIn(words, self.problems())
+
+    def test_duplicate_results_for_a_prefix_id_do_not_hide_a_missing_result(self):
+        colliding = colliding_contract()
+        write_report(
+            self.evidence,
+            self.run_id,
+            colliding.digest,
+            HEAD,
+            results=[result("unit2", evidence=["live.txt"]), result("unit2", evidence=["live.txt"])],
+        )
+        report = verification.validate_report(
+            self.evidence, run_id=self.run_id, contract=colliding, head=HEAD, dirty=[]
+        )
+        self.assertEqual(
+            report.problems, ["The report has two results for check unit2.", "The report has no result for check unit."]
+        )
 
     def test_a_failed_or_blocked_result_needs_no_exit_code_of_zero(self):
         self.report(results=[result("unit", "failed"), result("live", "blocked", evidence=[])])
@@ -412,6 +441,26 @@ class GateTests(EvidenceTestCase):
                 effective, reasons, _ = self.gate(**options)
                 self.assertEqual(effective, "changes needed")
                 self.assertIn(words, " | ".join(reasons))
+
+    def test_duplicate_outcomes_for_a_prefix_id_do_not_hide_a_missing_outcome(self):
+        colliding = colliding_contract()
+        write_report(
+            self.evidence,
+            self.run_id,
+            colliding.digest,
+            HEAD,
+            results=[result("unit"), result("unit2", evidence=["live.txt"])],
+        )
+        report = verification.validate_report(
+            self.evidence, run_id=self.run_id, contract=colliding, head=HEAD, dirty=[]
+        )
+        value = approval(criteria=[{"id": "AC10", "outcome": "satisfied"}, {"id": "AC10", "outcome": "satisfied"}])
+        (self.approver / "approval.json").write_text(json.dumps(value))
+        effective, reasons, _ = verification.gate(colliding, report, self.approver / "approval.json", "approve")
+        self.assertEqual(effective, "changes needed")
+        joined = " | ".join(reasons)
+        self.assertIn("two outcomes for criterion AC10", joined)
+        self.assertIn("no outcome for criterion AC1", joined)
 
     def test_a_verdict_and_outcome_in_any_capitalisation(self):
         criteria = [{**entry, "outcome": "Satisfied"} for entry in approval()["criteria"]]
