@@ -245,6 +245,12 @@ class LensTests(FactoryTestCase):
         limits = text + "\n## Verification limits\n- The tests could not run in the sandbox.\n"
         self.assertEqual((factory.count_confirmed(limits), factory.count_questions(limits)), (2, 1))
 
+    def test_a_code_fence_after_a_byte_order_mark_hides_its_findings(self):
+        text = (
+            "\ufeff```markdown\n## Confirmed problems\n- a.py:1: bug.\n```\n\n## Confirmed problems\n- a.py:2: bug.\n"
+        )
+        self.assertEqual(factory.count_confirmed(text), 1)
+
     def test_count_confirmed_accepts_other_bullet_styles(self):
         for bullet in ("* ", "+ ", "1. ", "2) ", "  - ", "\t- "):
             with self.subTest(bullet=bullet):

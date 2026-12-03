@@ -451,6 +451,13 @@ class RequestTests(AgentReviewTestCase):
         findings.write_text("## Confirmed problems\n- a.py:1: bug.\n```\n- a.py:2: bug.\n")
         self.assertEqual(agent_review._count_findings(findings), 2)
 
+    def test_a_code_fence_after_a_byte_order_mark_still_hides_its_lines(self):
+        findings = self.root / "findings.md"
+        findings.write_text(
+            "\ufeff```py\n- a.py:1: bug.\n```\n\n## Confirmed problems\n- a.py:2: bug.\n", encoding="utf-8"
+        )
+        self.assertEqual(agent_review._count_findings(findings), 1)
+
     def test_a_findings_file_that_is_not_utf8_is_counted(self):
         findings = self.root / "findings.md"
         findings.write_bytes(b"## Confirmed problems\n- a.py:1: bad byte \xff.\n")

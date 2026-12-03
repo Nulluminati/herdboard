@@ -579,7 +579,7 @@ def is_none_bullet(line: str) -> bool:
 
 def _fence(line: str) -> str | None:
     """The fence that opens a code block on this line: three or more backticks or tildes. None for another line."""
-    text = line.strip()
+    text = line.strip().lstrip(BOM)
     for mark in ("`", "~"):
         fence = text[: len(text) - len(text.lstrip(mark))]
         # Backticks after a backtick fence make the line inline code, not a fence.
