@@ -32,6 +32,7 @@ from .agent_review import (
     FindingBullets,
     _reviewer_status,
     capture_change,
+    close_open_fence,
     is_section_heading,
     launch_reviewer,
     opens_heading,
@@ -488,7 +489,8 @@ def wait_round(ref, state_folder: Path, review: dict, store=None) -> dict:
             continue
         text = (round_folder / lens / "findings.md").read_text(encoding="utf-8-sig", errors="replace").strip()
         counts[lens] = (count_confirmed(text), count_questions(text))
-        sections += [f"# {lens} ({entry['kind']})", "", text, ""]
+        # Each section ends with its fences balanced, so a lens's open fence cannot hide the next lens.
+        sections += [f"# {lens} ({entry['kind']})", "", close_open_fence(text), ""]
     (round_folder / "findings.md").write_text("\n".join(sections), encoding="utf-8")
     return {
         "stopped": False,
@@ -1135,8 +1137,14 @@ def _step(store, ref, folder: Path, record, card, config_file, writer) -> int | 
             return _approve(store, ref, folder, record, card, writer)
         return _end(store, ref, folder, "done", "Factory: no change to review.", f"Factory of {ref} done", writer)
     if number:
-        last = folder / f"round-{number}" / "findings.md"
-        confirmed = count_confirmed(last.read_text(encoding="utf-8", errors="replace")) if last.exists() else 0
+        # The round's counts are the per-lens counts of its wait_round. A recount of the merged findings
+        # could read a lens's open fence as running into the next lens's closing fence, and as clean.
+        if "confirmed" in state:
+            confirmed = state["confirmed"]
+        else:
+            # An older run keeps no counts in its state: the merged findings are counted again.
+            last = folder / f"round-{number}" / "findings.md"
+            confirmed = count_confirmed(last.read_text(encoding="utf-8", errors="replace")) if last.exists() else 0
         # A lens that failed did not review the change: its round does not count as clean.
         failed = state.get("failed") or []
         reason = None
@@ -1164,7 +1172,7 @@ def _step(store, ref, folder: Path, record, card, config_file, writer) -> int | 
     result = wait_round(ref, folder, review, store)
     if result["stopped"]:
         return _stopped(store, ref, folder, result)
-    update(ref, folder, failed=list(result["failures"]))
+    update(ref, folder, failed=list(result["failures"]), confirmed=result["confirmed"], questions=result["questions"])
     activity.append(store, ref, round_summary(number, rounds, result), "herdboard")
     if not result["confirmed"] and not result["questions"]:
         failed = ", ".join(result["failures"])

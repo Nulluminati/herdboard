@@ -599,6 +599,21 @@ def _closes(line: str, fence: str) -> bool:
     return len(text) >= len(fence) and not text.strip(fence[0])
 
 
+def close_open_fence(text: str) -> str:
+    """The text with a closing line for a fence that it leaves open at the end.
+
+    In one text, a fence that never closes hides no finding. But lens texts merge into one findings file,
+    where a lens's open fence would run to the next lens's closing fence and hide everything between,
+    the next lens's findings included."""
+    open_fence = None
+    for line in text.splitlines():
+        if open_fence is None:
+            open_fence = _fence(line)
+        elif _closes(line, open_fence):
+            open_fence = None
+    return f"{text}\n{open_fence}" if open_fence else text
+
+
 def unfenced_lines(text: str) -> Iterator[str]:
     """The lines of a findings text that are outside its fenced code blocks.
 

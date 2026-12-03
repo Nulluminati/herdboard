@@ -758,6 +758,30 @@ class RoundTests(FactoryTestCase):
         merged = (self.folder / "round-1" / "findings.md").read_text(encoding="utf-8")
         self.assertIn("- a.txt:1: caf\ufffd is latin-1.", merged)
 
+    def test_a_fence_that_one_lens_leaves_open_does_not_hide_the_next_lens(self):
+        self.write_plan(verified_plan(lenses="security, code"))
+        self.start_factory()
+        self.commit(self.worktree, "a.txt", "a\n", "feat: a")
+        # The security lens pastes a log tail and never closes its fence; the code lens shows a command.
+        self.fake.findings["security"] = "## Confirmed problems\n- None.\n\n```text\na pasted log tail\n"
+        self.fake.findings["code"] = "## Confirmed problems\n- [high] a.txt:1: bug.\n\n```bash\nuv run pytest\n```\n"
+        review = factory.run_round(self.store, self.card.ref, self.record(), self.card, 1)
+        result = factory.wait_round(self.card.ref, self.folder, review)
+        self.assertEqual((result["confirmed"], result["questions"]), (1, 0))
+        # The merged file counts as its lenses do: the open fence runs no further than its lens.
+        merged = (self.folder / "round-1" / "findings.md").read_text()
+        self.assertEqual(factory.count_confirmed(merged), 1)
+        self.assertIn("- [high] a.txt:1: bug.", merged)
+
+    def test_close_open_fence_balances_only_a_fence_that_the_text_leaves_open(self):
+        closed = "a.py:1: bug.\n```bash\nuv run pytest\n```\nmore prose.\n"
+        self.assertEqual(agent_review.close_open_fence(closed), closed)
+        # The close matches the fence's character and length: a shorter one closes nothing.
+        self.assertEqual(agent_review.close_open_fence("```text\na pasted log tail"), "```text\na pasted log tail\n```")
+        self.assertEqual(agent_review.close_open_fence("~~~\na shell result"), "~~~\na shell result\n~~~")
+        # A fence of four backticks closes with four or more, so a three-backtick line inside is content.
+        self.assertEqual(agent_review.close_open_fence("````md\n```bash\nls\n```"), "````md\n```bash\nls\n```\n````")
+
     def test_a_lens_that_does_not_launch_fails_alone(self):
         self.write_plan(verified_plan(lenses="security, code"))
         self.start_factory()
@@ -1109,6 +1133,33 @@ class WorkerTests(FactoryTestCase):
         self.assertIn(str(self.folder / "round-1" / "findings.md"), request)
         self.assertIn("Verdict: approve", request)
         self.assertIn(str(self.folder / "approver" / "approval.json"), prompt)
+
+
+class FenceRoundTests(FactoryTestCase):
+    """A round with a confirmed problem reaches the builder again, whatever the merged findings parse as."""
+
+    def setUp(self):
+        super().setUp()
+        self.write_plan(verified_plan(lenses="security, code"))
+        self.start_factory(rounds=3)
+        self.commit(self.worktree, "a.txt", "a\n", "feat: a")
+        self.write_evidence()
+        self.ready()
+        # The security lens pastes a log tail and never closes its fence; the code lens shows a command.
+        self.fake.findings["security"] = "## Confirmed problems\n- None.\n\n```text\na pasted log tail\n"
+        self.fake.findings["code"] = "## Confirmed problems\n- [high] a.txt:1: bug.\n\n```bash\nuv run pytest\n```\n"
+        self.builder_fixes()
+
+    def test_a_confirmed_problem_is_not_clean_because_of_the_merged_findings(self):
+        self.assertEqual(self.wait(), 0, self.errors.getvalue())
+        log = "\n".join(self.log())
+        self.assertIn("Factory round 1 of 3: 1 confirmed problems (code 1), 0 questions.", log)
+        self.assertNotIn("had no confirmed problems", log)
+        # Every round's confirmed problem reaches the builder, so the loop runs all of its rounds.
+        self.assertEqual(len(self.fake.prompts), 3)
+        self.assertEqual(len(self.lens_starts()), 6)
+        self.assertIn("Factory: round 3 of 3 was the last, approver next.", log)
+        self.assertIn("Factory done: approve.", log)
 
 
 class GateTests(FactoryTestCase):
