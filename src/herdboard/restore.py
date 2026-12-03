@@ -31,6 +31,10 @@ from .start import herdr
 
 FIELDS = ("workspace_id", "label", "cwd", "command")
 
+# The programs whose foreground process is a shell that `pane run` can give a command to. A
+# process that only kept the shell's pid, such as one the shell `exec`ed, is not in this set.
+SHELL_NAMES = frozenset({"sh", "bash", "zsh", "fish", "dash", "ksh", "nu"})
+
 # How long `restore_panes` waits for the shell of a restored pane to start.
 SHELL_WAIT_SECONDS = 10
 SHELL_POLL_SECONDS = 0.5
@@ -115,17 +119,20 @@ def forget(workspace_id: str, label: str | None = None) -> None:
 
 
 def idle_shell(info: dict) -> bool:
-    """True when the pane's only foreground process is its own shell, with no `-c` command.
+    """True when the pane's only foreground process is its own shell, idle and ready for a command.
 
-    A pane that Herdr starts with a launch command (`sh -c ...`) runs that command again by
-    itself, so it is not idle.
+    The shell must run by its own name with no options: a `sh -c ...` launch command runs its
+    command again by itself, and a shell that `exec`ed a command has become that command. Sending
+    text to either reaches the running program instead of a shell prompt.
     """
     processes = info.get("foreground_processes") or []
     if len(processes) != 1:
         return False
     process = processes[0]
     argv = process.get("argv") or []
-    return process.get("pid") == info.get("shell_pid") and bool(argv) and "-c" not in argv[1:]
+    if not argv or not all(isinstance(arg, str) for arg in argv) or Path(argv[0]).name not in SHELL_NAMES:
+        return False
+    return process.get("pid") == info.get("shell_pid") and not any(arg.startswith("-") for arg in argv[1:])
 
 
 def _process_info(pane_id: str) -> dict | None:

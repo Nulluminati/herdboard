@@ -12,6 +12,13 @@ from herdboard import restore, start
 from support.herdboard_cli import CliTestCase
 
 SHELL = {"foreground_processes": [{"argv": ["/usr/bin/fish"], "pid": 10}], "shell_pid": 10}
+EXECED = {"foreground_processes": [{"argv": ["sleep", "30"], "pid": 10}], "shell_pid": 10}
+BOARD = {
+    "foreground_processes": [
+        {"argv": ["uv", "run", "--quiet", "--project", "/plugins/herdboard", "herdboard", "board"], "pid": 10}
+    ],
+    "shell_pid": 10,
+}
 LAYOUT = {
     "foreground_processes": [
         {"argv": ["sh", "-c", "herdboard board; exec $SHELL"], "pid": 10},
@@ -197,6 +204,14 @@ class RestorePanesTests(RestoreCase):
         restore.restore_panes()
         self.assertEqual(self.fake.runs(), [["w1:p5", "herdboard details t1"]])
 
+    def test_leaves_a_pane_whose_shell_execed_a_command(self):
+        restore.remember("w1", "board", "/repo", "herdboard board")
+        self.fake.panes = [pane("w1:p1", "board")]
+        self.fake.processes = {"w1:p1": EXECED}
+        restore.restore_panes()
+        self.assertEqual(self.fake.runs(), [])
+        self.assertEqual(len(self.records()), 1)
+
     def test_drops_a_record_without_a_pane(self):
         restore.remember("w1", "details - t1", "/repo", "herdboard details t1")
         restore.remember("w9", "herdboard", "/repo", "herdboard board")
@@ -241,6 +256,8 @@ class RestorePanesTests(RestoreCase):
 class IdleShellTests(unittest.TestCase):
     def test_a_plain_shell_is_idle(self):
         self.assertTrue(restore.idle_shell(SHELL))
+        zsh = {"foreground_processes": [{"argv": ["/usr/bin/zsh"], "pid": 4}], "shell_pid": 4}
+        self.assertTrue(restore.idle_shell(zsh))
 
     def test_a_command_or_a_launch_command_is_not_idle(self):
         self.assertFalse(restore.idle_shell(LAYOUT))
@@ -248,6 +265,17 @@ class IdleShellTests(unittest.TestCase):
         self.assertFalse(restore.idle_shell(STARTING))
         self.assertFalse(
             restore.idle_shell({"foreground_processes": [{"argv": ["sh", "-c", "x"], "pid": 10}], "shell_pid": 10})
+        )
+
+    def test_a_command_the_shell_execed_is_not_idle(self):
+        self.assertFalse(restore.idle_shell(EXECED))
+        self.assertFalse(restore.idle_shell(BOARD))
+
+    def test_a_shell_with_an_option_is_not_idle(self):
+        login = {"foreground_processes": [{"argv": ["bash", "-l"], "pid": 10}], "shell_pid": 10}
+        self.assertFalse(restore.idle_shell(login))
+        self.assertFalse(
+            restore.idle_shell({"foreground_processes": [{"argv": ["sh", "-lc", "x"], "pid": 10}], "shell_pid": 10})
         )
 
 
