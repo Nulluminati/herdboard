@@ -394,9 +394,6 @@ def validate_report(evidence_dir: Path, *, run_id: str, contract: Contract, head
     problems: list[str] = []
     statuses: dict[str, str] = {}
     files: dict[str, str] = {}
-    # Checks whose duplicate result was already reported. A bare substring test over the problem text
-    # would also match another check whose ID starts with this one, such as `unit` in `unit2`.
-    duplicates: set[str] = set()
     if dirty:
         names = ", ".join(line[3:] for line in dirty)
         problems.append(f"The worktree has uncommitted or untracked changes: {names}. Commit them, then check again.")
@@ -404,9 +401,12 @@ def validate_report(evidence_dir: Path, *, run_id: str, contract: Contract, head
     if not path.resolve().is_relative_to(evidence_dir.resolve()):
         problems.append(f"{REPORT_NAME} is outside the evidence folder.")
         return Report(problems, statuses, files)
+    explained = len(problems)
     report = _read_json(path, MAX_REPORT_BYTES, problems, files)
     if report is None:
-        if not problems or not any(REPORT_NAME in problem for problem in problems):
+        # Say the report is missing only when _read_json added no problem of its own. A search for the
+        # file name in the problem text would also match an unrelated name, such as x-verification.json.
+        if len(problems) == explained:
             problems.append(f"The builder wrote no {REPORT_NAME} in {evidence_dir}.")
         return Report(problems, statuses, files)
     if isinstance(report.get("version"), bool) or report.get("version") != VERSION:
@@ -438,7 +438,6 @@ def validate_report(evidence_dir: Path, *, run_id: str, contract: Contract, head
             continue
         if check_id in statuses:
             problems.append(f"The report has two results for check {check_id}.")
-            duplicates.add(check_id)
             continue
         status = _word(entry.get("status"))
         if status not in STATUSES:
@@ -487,7 +486,7 @@ def validate_report(evidence_dir: Path, *, run_id: str, contract: Contract, head
                 break
             files[name] = digest(_read_bounded(found, MAX_EVIDENCE_BYTES))
     for check_id in contract.check_ids:
-        if check_id not in statuses and check_id not in duplicates:
+        if check_id not in statuses:
             problems.append(f"The report has no result for check {check_id}.")
     return Report(problems, statuses, files, report)
 
@@ -522,9 +521,6 @@ def changed_since(report: Report, evidence_dir: Path, subject: str = "The eviden
 def _approval_problems(contract: Contract, report: Report, approval, verdict: str):
     """The problems of `approval.json`, the exceptions that it grants, and the criteria found unsatisfied."""
     problems, exceptions, unsatisfied = [], {}, []
-    # Criteria whose duplicate outcome was already reported. A bare substring test over the problem text
-    # would also match another criterion whose ID starts with this one, such as `AC1` in `AC10`.
-    duplicates = set()
     if isinstance(approval.get("version"), bool) or approval.get("version") != VERSION:
         problems.append(f"{APPROVAL_NAME} version must be {VERSION}.")
     stated = approval.get("verdict")
@@ -547,13 +543,12 @@ def _approval_problems(contract: Contract, report: Report, approval, verdict: st
             problems.append(f"{where} names unknown criterion {name}.")
         elif name in outcomes:
             problems.append(f"{APPROVAL_NAME} has two outcomes for criterion {name}.")
-            duplicates.add(name)
         elif _word(entry.get("outcome")) not in OUTCOMES:
             problems.append(f"{where}.outcome {json.dumps(entry.get('outcome'))} must be satisfied or unsatisfied.")
         else:
             outcomes[name] = _word(entry["outcome"])
     for name in contract.criterion_ids:
-        if name not in outcomes and name not in duplicates:
+        if name not in outcomes:
             problems.append(f"{APPROVAL_NAME} has no outcome for criterion {name}.")
         elif outcomes.get(name) == "unsatisfied":
             unsatisfied.append(name)
@@ -596,9 +591,12 @@ def gate(contract: Contract, report: Report, approval_path: Path, verdict: str) 
     Software can only lower an approval: a verdict other than approve stays changes needed."""
     reasons = list(report.problems)
     exceptions = {}
+    explained = len(reasons)
     approval = _read_json(approval_path, MAX_REPORT_BYTES, reasons)
     if approval is None:
-        if not any(APPROVAL_NAME in reason for reason in reasons):
+        # Say the approval is missing only when _read_json added no problem of its own. A search for the
+        # file name in the reason text would also match an unrelated name, such as x-approval.json.
+        if len(reasons) == explained:
             reasons.append(f"The approver wrote no {APPROVAL_NAME}.")
         unsatisfied = []
     else:

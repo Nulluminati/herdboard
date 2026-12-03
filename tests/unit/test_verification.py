@@ -188,6 +188,9 @@ class ReportTests(EvidenceTestCase):
         (self.evidence / "verification.json").write_text(" " * (verification.MAX_REPORT_BYTES + 1))
         self.assertIn("larger than", self.problems())
 
+    def test_an_untracked_name_does_not_hide_a_missing_report(self):
+        self.assertIn("no verification.json", self.problems(dirty=["?? x-verification.json"]))
+
     def test_a_report_of_another_run_contract_or_commit(self):
         for changes, words in (
             ({"version": 2}, "version"),
@@ -461,6 +464,15 @@ class GateTests(EvidenceTestCase):
         joined = " | ".join(reasons)
         self.assertIn("two outcomes for criterion AC10", joined)
         self.assertIn("no outcome for criterion AC1", joined)
+
+    def test_an_evidence_file_name_does_not_hide_a_missing_approval(self):
+        effective, reasons, _ = self.gate(
+            value=False, results=[result("unit", evidence=["x-approval.json"]), result("live", evidence=["live.txt"])]
+        )
+        self.assertEqual(effective, "changes needed")
+        joined = " | ".join(reasons)
+        self.assertIn("x-approval.json does not exist", joined)
+        self.assertIn("The approver wrote no approval.json.", joined)
 
     def test_a_verdict_and_outcome_in_any_capitalisation(self):
         criteria = [{**entry, "outcome": "Satisfied"} for entry in approval()["criteria"]]
