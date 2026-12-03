@@ -427,6 +427,15 @@ class RequestTests(AgentReviewTestCase):
         )
         self.assertEqual(agent_review._count_findings(findings), 2)
 
+    def test_a_tab_and_four_spaces_are_the_same_indentation(self):
+        findings = self.root / "findings.md"
+        # Markdown advances a tab to the next multiple of 4 columns, so a tab and four spaces are one level.
+        findings.write_text("## Confirmed problems\n\t- [high] a.py:1: bug.\n    - [high] b.py:2: leak.\n")
+        self.assertEqual(agent_review._count_findings(findings), 2)
+        # A detail line indented with a tab is deeper than a finding indented with two spaces.
+        findings.write_text("## Confirmed problems\n  - [high] a.py:1: bug.\n\t- a nested detail.\n")
+        self.assertEqual(agent_review._count_findings(findings), 1)
+
     def test_a_line_inside_a_code_fence_is_not_counted_as_a_finding(self):
         findings = self.root / "findings.md"
         for fence in ("```", "~~~", "````", "  ```"):

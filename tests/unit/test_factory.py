@@ -267,6 +267,20 @@ class LensTests(FactoryTestCase):
         )
         self.assertEqual((factory.count_confirmed(text), factory.count_questions(text)), (2, 2))
 
+    def test_a_tab_and_four_spaces_are_the_same_indentation(self):
+        # Markdown advances a tab to the next multiple of 4 columns, so a tab and four spaces are one level.
+        tab_then_spaces = (
+            "## Confirmed problems\n\t- [high] a.py:1: the check is skipped for an empty list.\n"
+            "    - [high] b.py:2: the retry has no timeout.\n"
+        )
+        self.assertEqual(factory.count_confirmed(tab_then_spaces), 2)
+        # A detail line indented with a tab is deeper than a finding indented with two spaces.
+        spaces_then_tab = (
+            "## Confirmed problems\n  - [high] a.py:1: the check is skipped for an empty list.\n"
+            "\t- a nested detail of the finding above.\n"
+        )
+        self.assertEqual(factory.count_confirmed(spaces_then_tab), 1)
+
     def test_an_emphasis_or_rule_line_is_not_a_bullet(self):
         text = "## Confirmed problems\n*Note:* none of these block.\n**a.py:1** looks odd.\n- [high] a.py:2: bug.\n"
         self.assertEqual(factory.count_confirmed(text), 1)

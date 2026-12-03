@@ -544,9 +544,14 @@ _LIST_ITEM = re.compile(r"([ \t]*)(?:[-*+]|\d+[.)])[ \t]+(.*)")
 def list_item(line: str) -> tuple[int, str] | None:
     """The indentation and text of a list item line. None for another line.
 
+    The indentation counts columns, as Markdown does: a tab advances to the next multiple of 4, so a tab
+    and four spaces are one level. The text comes from the original line, so its tabs stay as they are.
     `**Note**` and `*Note:*` are emphasis, not list items: a list mark needs a space after it."""
     match = _LIST_ITEM.fullmatch(line)
-    return (len(match.group(1)), match.group(2)) if match else None
+    if match is None:
+        return None
+    expanded = line.expandtabs(4)
+    return (len(expanded) - len(expanded.lstrip(" ")), match.group(2))
 
 
 class FindingBullets:
