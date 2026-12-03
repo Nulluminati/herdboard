@@ -2,6 +2,7 @@ import asyncio
 import fcntl
 import os
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -1192,19 +1193,34 @@ class HeldLock:
 class BusyTests(BoardTestCase):
     async def test_held_lock_does_not_block_keys_and_refuses_second_write(self):
         self.store.add(self.repo_path, "m", "Backlog")
-        # A key that waited for the lock would take the whole lock timeout. The key limit stays well under it,
-        # with room for a slow key press on a busy machine.
-        self.store.lock_timeout = 10.0
+        # The lock timeout only sets how long the write waits for the lock. The keys below never take it,
+        # and the assertion names the thread that does, so a loaded machine cannot fail this test.
+        self.store.lock_timeout = 60.0
         app = self.make_app()
+        lock_threads = []
+        reached_lock = threading.Event()
+        store_lock = Store._lock
+
+        def watched_lock(store):
+            thread = threading.current_thread()
+            lock_threads.append(thread)
+            if thread is not threading.main_thread():
+                reached_lock.set()
+            return store_lock(store)
+
         async with app.run_test(size=SIZE) as pilot:
             await pilot.pause()
-            with HeldLock(self.store.lock_path):
+            with mock.patch.object(Store, "_lock", watched_lock), HeldLock(self.store.lock_path):
                 await pilot.press("L")
-                await asyncio.wait_for(pilot.press("question_mark"), timeout=5.0)
+                # The write reached the lock in its worker, so the keys below land while it waits.
+                self.assertTrue(await asyncio.to_thread(reached_lock.wait, 30.0))
+                await pilot.press("question_mark")
                 self.assertIsInstance(app.screen, HelpScreen)
                 await pilot.press("escape")
                 await pilot.press("L")
                 self.assertTrue(any("Busy" in n.message for n in app._notifications))
+                # Keys run on the event loop, so no key press went through the store lock.
+                self.assertNotIn(threading.main_thread(), lock_threads)
             await settle(pilot)
             self.assertEqual(self.refs(self.repo_path)["m"][1], "Todo")
 
