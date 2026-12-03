@@ -398,6 +398,56 @@ class TextTests(LinearCliCase):
             self.run_json("show", "ENG-1", directory=self.repo, expect=1)["error"]["code"], "linear_disabled"
         )
 
+    def test_log_of_a_known_issue_writes_the_entry(self):
+        data = self.run_json("log", "eng-3", "Started.", directory=self.repo)
+        self.assertEqual(data["ref"], "ENG-3")
+        self.assertTrue((self.todos / ".herdboard" / "linear" / "ENG-3" / "log.md").is_file())
+
+    def test_log_of_a_known_issue_reads_the_cache_when_the_network_is_down(self):
+        self.listing()  # caches the Platform project, not "mine"
+        self.endpoint = DEAD
+        data = self.run_json("log", "eng-3", "Started.", directory=self.repo)
+        self.assertEqual(data["ref"], "ENG-3")
+        error = self.run_json("log", "ENG-99", "Hi.", directory=self.repo, expect=3)["error"]
+        self.assertEqual(error["code"], "linear")
+
+    def test_log_of_an_unknown_issue_is_not_found(self):
+        data = self.run_json("log", "ENG-99", "a typo in the identifier", directory=self.repo, expect=1)
+        self.assertEqual(data["error"]["code"], "not_found")
+        self.assertFalse((self.todos / ".herdboard" / "linear" / "ENG-99").exists())
+
+    def test_log_needs_linear(self):
+        del os.environ["LINEAR_API_KEY"]
+        data = self.run_json("log", "ENG-99", "a typo in the identifier", directory=self.repo, expect=1)
+        self.assertEqual(data["error"]["code"], "linear_disabled")
+        self.assertFalse((self.todos / ".herdboard" / "linear" / "ENG-99").exists())
+
+    def test_attach_to_a_known_issue_writes_the_file(self):
+        spec = self.plain / "spec.md"
+        spec.write_text("# Spec\n", encoding="utf-8")
+        data = self.run_json("attach", "eng-3", str(spec), directory=self.repo)
+        self.assertEqual(data["ref"], "ENG-3")
+        self.assertTrue((self.todos / ".herdboard" / "linear" / "ENG-3" / "attachments" / "spec.md").is_file())
+
+    def test_attach_to_an_unknown_issue_is_not_found(self):
+        spec = self.plain / "spec.md"
+        spec.write_text("# Spec\n", encoding="utf-8")
+        data = self.run_json("attach", "ENG-99", str(spec), directory=self.repo, expect=1)
+        self.assertEqual(data["error"]["code"], "not_found")
+        self.assertFalse((self.todos / ".herdboard" / "linear" / "ENG-99").exists())
+
+    def test_attach_remove_on_an_unknown_issue_is_not_found(self):
+        data = self.run_json("attach", "ENG-99", "--remove", "spec.md", directory=self.repo, expect=1)
+        self.assertEqual(data["error"]["code"], "not_found")
+
+    def test_attach_needs_linear(self):
+        del os.environ["LINEAR_API_KEY"]
+        spec = self.plain / "spec.md"
+        spec.write_text("# Spec\n", encoding="utf-8")
+        data = self.run_json("attach", "ENG-99", str(spec), directory=self.repo, expect=1)
+        self.assertEqual(data["error"]["code"], "linear_disabled")
+        self.assertFalse((self.todos / ".herdboard" / "linear" / "ENG-99").exists())
+
     def test_move_of_todo_still_works(self):
         card = self.run_json("add", "todo", directory=self.repo)["card"]
         self.assertEqual(self.run_json("move", card["ref"], "Todo", directory=self.repo)["card"]["column"], "Todo")

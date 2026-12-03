@@ -891,7 +891,9 @@ def _cmd_log(ctx: _Context) -> dict:
     if not args.message.strip():
         raise UsageError("The log message is empty")
     if LINEAR_REF.match(args.ref):
-        ref = args.ref.upper()
+        ctx.views.source.require_active()
+        card, _ = _find_linear_card(ctx, args.ref)
+        ref = card.ref
     else:
         ref = ctx.store.ensure_id(args.ref, archived=True).ref
     return {"ref": ref, "entry": activity.append(ctx.store, ref, args.message, activity.author())}
@@ -903,7 +905,12 @@ def _cmd_attach(ctx: _Context) -> dict:
         raise UsageError("Give a file to attach, or --remove NAME")
     if args.remove is not None and args.name is not None:
         raise UsageError("--name works only when you attach a file")
-    ref = args.ref.upper() if LINEAR_REF.match(args.ref) else ctx.store.ensure_id(args.ref).ref
+    if LINEAR_REF.match(args.ref):
+        ctx.views.source.require_active()
+        card, _ = _find_linear_card(ctx, args.ref)
+        ref = card.ref
+    else:
+        ref = ctx.store.ensure_id(args.ref).ref
     if args.remove is not None:
         removed = attachments.remove(ctx.store, ref, args.remove)
         activity.append(ctx.store, ref, f"Removed the attachment {removed['name']}.", activity.author())

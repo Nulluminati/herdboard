@@ -211,9 +211,10 @@ class LogCliTests(CliTestCase):
         data = self.run_json("log", "tzzz", "Hi.", directory=self.plain, expect=1)
         self.assertEqual(data["error"]["code"], "not_found")
 
-    def test_log_of_a_linear_issue_needs_no_connection(self):
-        data = self.run_json("log", "eng-123", "Started.", directory=self.plain)
-        self.assertEqual(data["ref"], "ENG-123")
+    def test_log_of_a_linear_issue_needs_linear(self):
+        os.environ.pop("LINEAR_API_KEY", None)
+        data = self.run_json("log", "eng-123", "Started.", directory=self.plain, expect=1)
+        self.assertEqual(data["error"]["code"], "linear_disabled")
 
     def test_an_empty_message_is_a_usage_error(self):
         ref = self.add()

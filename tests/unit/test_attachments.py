@@ -1,6 +1,7 @@
 """Card attachments: large documents, such as a plan, in the card folder next to the activity log."""
 
 import contextlib
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -238,9 +239,10 @@ class AttachCliTests(CliTestCase):
         out, _ = self.run_cli("show", self.ref, directory=self.plain)
         self.assertIn("--- attachments ---\n" + data["attachments"][0]["path"] + "\n", out)
 
-    def test_a_linear_issue_needs_no_connection(self):
-        data = self.run_json("attach", "eng-123", "spec.md", directory=self.plain)
-        self.assertEqual(data["ref"], "ENG-123")
+    def test_a_linear_issue_needs_linear(self):
+        os.environ.pop("LINEAR_API_KEY", None)
+        data = self.run_json("attach", "eng-123", "spec.md", directory=self.plain, expect=1)
+        self.assertEqual(data["error"]["code"], "linear_disabled")
 
     def test_attach_to_an_unknown_todo_fails(self):
         data = self.run_json("attach", "tzzz", "spec.md", directory=self.plain, expect=1)
