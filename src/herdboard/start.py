@@ -1230,6 +1230,11 @@ class Starter:
 
     def launch_agent(self, card, record, agent, model, thinking, lock_key, persist, linear=False, note=None, log=()):
         """Start an agent in the record's pane, with a brief file for the card."""
+        if not record.get("pane_id"):
+            raise StartError(
+                f"{card.ref} has no agent pane. Start the card again with `herdboard start {card.ref}`.",
+                "no_pane",
+            )
         name = "hb-" + card.ref.lower()
         # The factory module imports this one.
         from .factory import ACTIVE as FACTORY_ACTIVE

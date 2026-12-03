@@ -179,6 +179,17 @@ class ConflictTests(MergeTestCase):
                     self.merger._send_conflict(self.card, self.card.ref, self.card.ref, record, "main", ["a.py"])
                 self.assertEqual(starter.return_value.launch_agent.call_args.args[3], expected)
 
+    def test_a_pane_less_record_reports_a_missing_pane(self):
+        record = {"agent": "codex"}
+        with (
+            patch.object(merge, "agent_live", return_value=False),
+            patch.object(self.merger, "_move", return_value=self.card),
+        ):
+            with self.assertRaises(start.StartError) as raised:
+                self.merger._send_conflict(self.card, self.card.ref, self.card.ref, record, "main", ["a.py"])
+        self.assertEqual(raised.exception.code, "no_pane")
+        self.assertIn(self.card.ref, str(raised.exception))
+
     def test_a_restarted_codex_gets_its_config_thinking_level(self):
         self.config.start_thinking = "ultra"
         record = {"agent": "codex", "pane_id": "w9:p1"}

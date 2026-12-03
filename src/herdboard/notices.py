@@ -39,15 +39,17 @@ def notify_card_agent(
         return None
     record = found[1]
     agent = record.get("agent_name")
+    pane_id = record.get("pane_id")
     notice = {
         "agent": agent,
-        "pane_id": record.get("pane_id"),
+        "pane_id": pane_id,
         "changes": list(changes),
         "status": "sent",
         "reason": None,
         "error": None,
     }
-    reason = "no_notify" if skip else "self" if os.environ.get("HERDR_PANE_ID") == record.get("pane_id") else None
+    # A record with no pane id is never the caller's own pane: `None == None` would say it is.
+    reason = "no_notify" if skip else "self" if pane_id and os.environ.get("HERDR_PANE_ID") == pane_id else None
     try:
         live = start.agent_live(record)
     except HerdboardError as error:

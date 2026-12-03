@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from herdboard import activity, notices, start
 from herdboard.config import Config
+from herdboard.model import HerdboardError
 from herdboard.store import Store
 from support.herdboard_start import FakeHerdr
 
@@ -92,6 +93,12 @@ class NoticeTests(unittest.TestCase):
         self.record(pane_id=None)
         self.assertIsNone(notices.notify_card_agent(self.store, self.card.ref, ["details"]))
         self.assertEqual(self.fake.calls, [])
+
+    def test_a_record_without_a_pane_id_is_never_its_own_pane(self):
+        self.record(pane_id=None)
+        with patch.object(start, "agent_live", side_effect=HerdboardError("herdr does not answer")):
+            notice = notices.notify_card_agent(self.store, self.card.ref, ["details"])
+        self.assertEqual((notice["status"], notice["reason"]), ("failed", None))
 
     def test_no_changes_sends_nothing(self):
         self.record()

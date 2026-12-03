@@ -1125,6 +1125,13 @@ class StartTests(unittest.TestCase):
     def test_a_record_without_a_pane_id_has_no_live_agent(self):
         self.assertFalse(start.agent_live({"ref": self.card.ref, "agent_name": f"hb-{self.card.ref}"}))
 
+    def test_launching_an_agent_without_a_pane_is_a_start_error(self):
+        record = {"ref": self.card.ref, "agent": "claude"}
+        with self.assertRaises(start.StartError) as raised:
+            self.starter.launch_agent(self.card, record, "claude", None, None, self.card.ref, lambda: None)
+        self.assertEqual(raised.exception.code, "no_pane")
+        self.assertEqual(self.fake.calls, [])
+
     def test_agent_in_new_root_or_by_name_is_not_started_twice(self):
         self.starter.start(self.card.ref)
         normal = self.fake
