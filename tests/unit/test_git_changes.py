@@ -137,7 +137,14 @@ class GitChangesTests(WorktreeCase):
         found = subprocess.run(
             [sys.executable, "-c", probe, str(self.worktree)], capture_output=True, text=True, timeout=15
         )
-        self.assertEqual(found.stdout.strip(), "Changes(added=0, removed=0, files=0)")
+        self.assertEqual(found.stdout.strip(), "Changes(added=0, removed=0, files=0)", found.stderr)
+
+    def test_an_untracked_fifo_does_not_count(self):
+        fifo = self.worktree / "pipe"
+        os.mkfifo(fifo)
+        # Git lists no FIFO as an untracked file, so this calls the guard directly. stat on a FIFO
+        # does not block, and the regular-file check returns before the read, so no child is needed.
+        self.assertIsNone(git_changes._untracked_lines(fifo))
 
     def test_a_worktree_with_no_changes_gives_zero_counts(self):
         self.assertEqual(git_changes.worktree_changes(self.worktree, "main", "feat/x"), Changes(0, 0, 0))
