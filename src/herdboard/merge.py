@@ -68,8 +68,10 @@ def _git(directory, *args) -> subprocess.CompletedProcess:
 
 
 def _dirty(directory, untracked=True) -> bool:
+    # --no-optional-locks keeps a read-only command from taking index.lock, so an agent's own
+    # `git add` does not fail on it.
     mode = "--untracked-files=normal" if untracked else "--untracked-files=no"
-    return bool(_git(directory, "status", "--porcelain", mode).stdout.strip())
+    return bool(_git(directory, "--no-optional-locks", "status", "--porcelain", mode).stdout.strip())
 
 
 def _commit(directory, ref) -> str | None:
@@ -664,7 +666,9 @@ class Merger:
                 )
             old = _commit(checkout, base)
             if _git(worktree, "rebase", base).returncode:
-                conflicted = _git(worktree, "diff", "--name-only", "--diff-filter=U").stdout.split()
+                conflicted = _git(
+                    worktree, "--no-optional-locks", "diff", "--name-only", "--diff-filter=U"
+                ).stdout.split()
                 _git(worktree, "rebase", "--abort")
                 self._send_conflict(card, ref, key, record, base, conflicted)
                 raise MergeError(

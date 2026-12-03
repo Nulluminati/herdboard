@@ -32,6 +32,8 @@ EVIDENCE_KINDS = ("command_output", "transcript", "screenshot", "file", "measure
 CHECK_FIELDS = ("id", "criteria", "action", "expected", "surface", "evidence_kind", "isolation", "cleanup")
 MAX_PLAN_BYTES = 1024 * 1024
 MAX_CONTRACT_BYTES = 64 * 1024
+# A hung git command must not hold the factory approval.
+GIT_TIMEOUT = 5
 # A plain identifier, such as AC1 or unit-tests.
 IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 # A fence may be indented, such as in a list item or in the plan format's example.
@@ -336,7 +338,19 @@ def tree_state(worktree: Path) -> tuple[str, list[str]]:
     The same HEAD does not mean the same tree, so the evidence check needs both."""
 
     def git(*args):
-        result = subprocess.run(["git", "-C", str(worktree), *args], capture_output=True, text=True)
+        # --no-optional-locks keeps this read from taking index.lock, so an agent's own
+        # `git add` in the worktree does not fail on it.
+        try:
+            result = subprocess.run(
+                ["git", "--no-optional-locks", "-C", str(worktree), *args],
+                capture_output=True,
+                text=True,
+                timeout=GIT_TIMEOUT,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise VerificationError(
+                f"git {' '.join(args)} timed out in {worktree} after {GIT_TIMEOUT}s", "git_failed"
+            ) from error
         if result.returncode:
             raise VerificationError(f"git {' '.join(args)} failed in {worktree}: {result.stderr.strip()}", "git_failed")
         return result.stdout

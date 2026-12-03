@@ -63,8 +63,12 @@ def start_worker(arguments: list[str], log: Path) -> int:
 
 def _git(worktree: Path, *args: str) -> str:
     # A diff can hold bytes that are not UTF-8. surrogateescape keeps them, so the patch is written back unchanged.
+    # --no-optional-locks keeps a read from taking index.lock, so the agent's own `git add` does not fail on it.
     result = subprocess.run(
-        ["git", "-C", str(worktree), *args], capture_output=True, text=True, errors="surrogateescape"
+        ["git", "--no-optional-locks", "-C", str(worktree), *args],
+        capture_output=True,
+        text=True,
+        errors="surrogateescape",
     )
     if result.returncode:
         raise ReviewError(f"git {' '.join(args)} failed in {worktree}: {result.stderr.strip()}", "git_failed")
@@ -75,7 +79,9 @@ def read_change(worktree: Path, base: str) -> tuple[str, str, list[str], str]:
     """The branch diff since `base`, the uncommitted diff, the untracked files and HEAD.
     Raises `nothing_to_review` when the branch has no change."""
     branch_diff = _git(worktree, "diff", f"{base}...HEAD")
-    uncommitted = _git(worktree, "diff", "HEAD")
+    # diff-index, not diff: `git diff` refreshes and writes the index even with --no-optional-locks,
+    # and the agent's own `git add` fails while that write holds index.lock. -M finds renames, as diff does.
+    uncommitted = _git(worktree, "diff-index", "-M", "-p", "HEAD")
     untracked = _git(worktree, "ls-files", "--others", "--exclude-standard").splitlines()
     if not (branch_diff or uncommitted or untracked):
         raise ReviewError(

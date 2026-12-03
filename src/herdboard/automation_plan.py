@@ -337,7 +337,9 @@ class AutomationPlanner:
 
 
 def _git_status(worktree: Path) -> str | None:
-    result = subprocess.run(["git", "-C", str(worktree), "status", "--porcelain"], capture_output=True, text=True)
+    result = subprocess.run(
+        ["git", "--no-optional-locks", "-C", str(worktree), "status", "--porcelain"], capture_output=True, text=True
+    )
     return None if result.returncode else result.stdout
 
 

@@ -6,10 +6,13 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
+import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from herdboard import activity, agent_review, attachments, pi_extensions, review, sandbox, start
+from support.git_env import isolated
 from support.herdboard_agent_review import ReviewerHerdr
 from support.herdboard_cli import CliTestCase
 from support.herdboard_merge import MergeTestCase
@@ -39,6 +42,41 @@ class AgentReviewTestCase(MergeTestCase):
         self.errors = io.StringIO()
         with contextlib.redirect_stderr(self.errors):
             return agent_review.wait(self.store, self.card.ref, self.folder)
+
+
+class ReadChangeTests(unittest.TestCase):
+    """read_change reads the worktree; it must not write the index that the card agent's `git add` needs."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.repo = Path(temp.name)
+        self.enterContext(patch.dict(os.environ, isolated()))
+        self.git("init", "-q", "-b", "main")
+        (self.repo / "a.txt").write_text("a\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "first")
+
+    def git(self, *args):
+        return subprocess.run(
+            ["git", "-C", str(self.repo), *args], check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    def test_read_change_does_not_write_the_index(self):
+        # Git skips the opportunistic index write for a repository with a handful of files,
+        # so track enough files for a plain `git diff` to write the refreshed index.
+        for number in range(30):
+            (self.repo / f"f{number}.txt").write_text(f"{number}\n")
+        self.git("checkout", "-q", "-b", "feat")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "many")
+        os.utime(self.repo / "a.txt", (1, 1))
+        before = os.stat(self.repo / ".git" / "index").st_mtime_ns
+        branch_diff, uncommitted, untracked, head = agent_review.read_change(self.repo, "main")
+        self.assertTrue(branch_diff)
+        self.assertEqual(uncommitted, "")
+        self.assertEqual(untracked, [])
+        self.assertEqual(before, os.stat(self.repo / ".git" / "index").st_mtime_ns)
 
 
 class WorkerTests(CliTestCase):

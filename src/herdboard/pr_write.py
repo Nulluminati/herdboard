@@ -156,7 +156,7 @@ def request(merger, card, ref, key, record, worktree: Path, base: str, rewrite_u
     requests = state_dir() / "prs"
     command = start_module.herdboard_command(merger.config_file)
     try:
-        patch = merge._git(worktree, "diff", f"{base}...HEAD").stdout
+        patch = merge._git(worktree, "--no-optional-locks", "diff", f"{base}...HEAD").stdout
         requests.mkdir(parents=True, exist_ok=True)
         folder = Path(tempfile.mkdtemp(prefix=f"{safe_key(key)}-{time.strftime('%Y%m%d-%H%M%S')}-", dir=requests))
         (folder / "branch.patch").write_text(patch, encoding="utf-8", errors="surrogateescape")

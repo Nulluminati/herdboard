@@ -882,7 +882,7 @@ class RefreshTests(PrReviewTestCase):
 
     def test_a_dirty_worktree_is_refused(self):
         self.record(status="reviewed")
-        self.fake.on("git", "-C", str(self.worktree), "status", "--porcelain", out=" M a.py\n")
+        self.fake.on("git", "-C", str(self.worktree), "--no-optional-locks", "status", "--porcelain", out=" M a.py\n")
         with self.assertRaises(pr_reviews.PrReviewError) as raised:
             pr_reviews.refresh(KEY)
         self.assertEqual(raised.exception.code, "worktree_dirty")

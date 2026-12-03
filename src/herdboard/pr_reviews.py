@@ -999,7 +999,7 @@ def refresh(key: str) -> dict:
                 )
             # No worker moves this status on any more, so it would block every refresh.
             record.update(status="failed", error="The reviewer stopped before it finished")
-        if _git(worktree, "status", "--porcelain").strip():
+        if _git(worktree, "--no-optional-locks", "status", "--porcelain").strip():
             raise PrReviewError(f"{worktree} has changes; clean it before a refresh", "worktree_dirty")
         _git(worktree, "fetch", base_remote(record["checkout"], record["repo"]), f"pull/{record['number']}/head")
         _git(worktree, "reset", "--keep", "FETCH_HEAD")

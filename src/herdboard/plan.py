@@ -418,7 +418,7 @@ class Planner:
             no_repository = record.get("mode") in (start_module.REPOLESS, start_module.NEW_REPO)
             new_repo_path = Path(record["new_repo_path"]) if record.get("new_repo_path") else None
             plan_file = attachments.plan_path(self.config, ref)
-            status = "" if no_repository else (_git(worktree, "status", "--short") or "")
+            status = "" if no_repository else (_git(worktree, "--no-optional-locks", "status", "--short") or "")
             work_agent = False
             if record.get("agent_name"):
                 try:

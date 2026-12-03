@@ -318,6 +318,46 @@ class TreeStateTests(unittest.TestCase):
         # The same HEAD does not mean the same tree.
         self.assertEqual(verification.tree_state(self.repo), (head, [" M a.txt", "?? folder/new.txt"]))
 
+    def track_many_files(self):
+        # Git skips the opportunistic index write for a repository with a handful of files,
+        # so a status of a small repository cannot prove anything about the index lock.
+        for number in range(30):
+            (self.repo / f"f{number}.txt").write_text(f"{number}\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "many")
+
+    def stat_dirty_index(self):
+        """Make the index stat-dirty, as an editing agent does, and return the index mtime."""
+        os.utime(self.repo / "a.txt", (1, 1))
+        return os.stat(self.repo / ".git" / "index").st_mtime_ns
+
+    def test_tree_state_does_not_write_the_index(self):
+        # A plain `git status` refreshes a stat-dirty index and writes it under index.lock, which the
+        # card agent's own `git add` needs. The evidence check must read the tree without that write.
+        self.track_many_files()
+        before = self.stat_dirty_index()
+        verification.tree_state(self.repo)
+        self.assertEqual(before, os.stat(self.repo / ".git" / "index").st_mtime_ns)
+
+    def test_tree_state_runs_git_without_optional_locks_and_with_a_timeout(self):
+        def record(argv, **kwargs):
+            return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+        with patch("herdboard.verification.subprocess.run", side_effect=record) as run:
+            verification.tree_state(self.repo)
+        self.assertEqual(len(run.call_args_list), 2)
+        for call in run.call_args_list:
+            self.assertEqual(call.args[0][:2], ["git", "--no-optional-locks"])
+            self.assertEqual(call.kwargs["timeout"], verification.GIT_TIMEOUT)
+
+    def test_a_hung_git_fails_the_check_after_the_timeout(self):
+        expired = subprocess.TimeoutExpired(cmd=["git", "status"], timeout=verification.GIT_TIMEOUT)
+        with patch("herdboard.verification.subprocess.run", side_effect=expired):
+            with self.assertRaises(verification.VerificationError) as caught:
+                verification.tree_state(self.repo)
+        self.assertEqual(caught.exception.code, "git_failed")
+        self.assertIn("timed out", str(caught.exception))
+
 
 class GateTests(EvidenceTestCase):
     def setUp(self):

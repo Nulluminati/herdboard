@@ -28,6 +28,22 @@ class MergeLocalTests(MergeTestCase):
             self.merger.merge(self.card.ref)
         self.assertEqual(raised.exception.code, "worktree_dirty")
 
+    def test_a_dirty_check_does_not_write_the_index(self):
+        # A plain `git status` refreshes a stat-dirty index and writes it under index.lock, which the
+        # card agent's own `git add` needs. The merge check must read the tree without that write.
+        self.started()
+        self.commit(self.worktree, "a.txt", "a\n", "feat: a")
+        for number in range(30):
+            (self.worktree / f"f{number}.txt").write_text(f"{number}\n")
+        self.git(self.worktree, "add", "-A")
+        self.git(self.worktree, "commit", "-qm", "feat: many")
+        (self.worktree / "b.txt").write_text("not committed\n")
+        os.utime(self.worktree / "a.txt", (1, 1))
+        git_dir = Path(self.git(self.worktree, "rev-parse", "--absolute-git-dir"))
+        before = os.stat(git_dir / "index").st_mtime_ns
+        self.assertTrue(merge._dirty(self.worktree))
+        self.assertEqual(before, os.stat(git_dir / "index").st_mtime_ns)
+
     def test_a_branch_without_commits_has_nothing_to_merge(self):
         self.started()
         with self.assertRaises(merge.MergeError) as raised:
