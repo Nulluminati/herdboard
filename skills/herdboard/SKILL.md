@@ -279,6 +279,7 @@ Errors are JSON on stdout: `{"error": {"code": "...", "message": "..."}}`. Exit 
 | `nothing_to_merge` | The card branch has no commits ahead of its base. Tell the user. |
 | `base_dirty` | The checkout of the base branch has uncommitted changes. Tell the user to commit or stash them. |
 | `rebase_conflict` | The rebase conflicted, and herdboard sent the conflict to the card's agent. Tell the user. Do not merge again until the card is back in Review. |
+| `no_pane` | The card's start record has no agent pane, so herdboard cannot start the card's agent, for example to send it a rebase conflict. Tell the user to start the card again with `herdboard start <id>`. |
 | `merge_failed` | Git could not fast-forward the base. Tell the user the message. |
 | `not_merged` | `finish` found the branch not merged into its base. Tell the user; `finish --force` keeps the branch. |
 | `gh_unavailable` | The PR path needs the GitHub CLI `gh`. Tell the user. |
