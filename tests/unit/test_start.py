@@ -686,10 +686,11 @@ class StartTests(unittest.TestCase):
 
     def test_the_brief_command_works_outside_uv_run(self):
         venv_script = str(Path(sys.prefix) / "bin" / "herdboard")
+        # -I keeps a herdboard module in the agent's working directory from shadowing the installed one.
         with patch.object(start.shutil, "which", return_value=venv_script):
-            self.assertEqual(start.herdboard_command(), f"{start.shlex.quote(sys.executable)} -m herdboard")
+            self.assertEqual(start.herdboard_command(), f"{start.shlex.quote(sys.executable)} -I -m herdboard")
         with patch.object(start.shutil, "which", return_value=None):
-            self.assertEqual(start.herdboard_command(), f"{start.shlex.quote(sys.executable)} -m herdboard")
+            self.assertEqual(start.herdboard_command(), f"{start.shlex.quote(sys.executable)} -I -m herdboard")
         with patch.object(start.shutil, "which", return_value="/home/n/.local/bin/herdboard"):
             self.assertEqual(start.herdboard_command(), "herdboard")
 

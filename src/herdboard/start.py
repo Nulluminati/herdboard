@@ -137,13 +137,14 @@ def herdboard_command(config_file: Path | None = None) -> str:
     A `herdboard` inside this Python's own environment is on the path only while
     `uv run` runs it, so the agent's shell would not find it. A config file that is not the
     default one is named, so the agent reads the same boards. That includes one from
-    HERDBOARD_CONFIG: an agent that Herdr starts may not have the variable.
+    HERDBOARD_CONFIG: an agent that Herdr starts may not have the variable. The agent runs
+    the command from its worktree: `-I` keeps a module there from shadowing herdboard.
     """
     found = shutil.which("herdboard")
     if found and not Path(found).resolve().is_relative_to(Path(sys.prefix).resolve()):
         program = "herdboard"
     else:
-        program = f"{shlex.quote(sys.executable)} -m herdboard"
+        program = f"{shlex.quote(sys.executable)} -I -m herdboard"
     if config_file is not None and Path(config_file) != default_config_path():
         program += f" --config {shlex.quote(str(config_file))}"
     return program
