@@ -97,6 +97,8 @@ When Linear's GitHub integration attaches a pull request from this repository to
 
 herdboard caches Linear data per workspace and per user. When Linear is not reachable, the board shows the cache and marks it stale. Linear cards are read-only while you are offline. `--offline` on a command uses only the cache.
 
+`log`, `attach` and `mockup` write to the issue's local folder, not to Linear. Before the write, they find the issue in the cache. When no cached view has the issue, they ask Linear with one small request. They refuse the write when Linear is off (`linear_disabled`), when Linear does not answer and the cache does not have the issue (`linear`), and when Linear does not know the identifier (`not_found`). So a typo in an identifier writes nothing.
+
 Completed issues show for `done_days` days (default 14). Archived issues do not show.
 
 Before a write, herdboard fetches the issue again. When a write times out, it checks the result before it reports. When it cannot learn the result, it fails with `linear_unknown`. Check the issue in Linear before you try again.
