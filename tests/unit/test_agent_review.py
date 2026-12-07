@@ -607,6 +607,58 @@ class RequestTests(AgentReviewTestCase):
         self.assertEqual(args[1:3], ["--permission-mode", "dontAsk"])
         self.assertEqual(args[5:10], ["--model", "sonnet", "--effort", "high", "--allowedTools"])
 
+    def started_with_model(self, model):
+        result = self.starter.start(self.card.ref, agent="pi", model=model)
+        self.worktree = Path(result["worktree_path"])
+        self.commit(self.worktree, "a.txt", "a\n", "feat: a")
+
+    def reviewer_model(self):
+        args = self.reviewer_start()
+        return args[args.index("--model") + 1] if "--model" in args else None
+
+    def test_a_reviewer_of_the_builders_kind_takes_the_paired_model(self):
+        self.store.config.review_pairs = {"deepseek-flash": "glm-flash"}
+        self.started_with_model("deepseek-flash")
+        result = self.request(reviewer="pi")
+        self.assertEqual(self.reviewer_model(), "glm-flash")
+        self.assertEqual(result["model"], "glm-flash")
+        self.assertEqual(self.records()[self.card.ref]["agent_review"]["model"], "glm-flash")
+
+    def test_a_pair_works_in_both_directions(self):
+        self.store.config.review_pairs = {"deepseek-flash": "glm-flash"}
+        self.started_with_model("glm-flash")
+        self.request(reviewer="pi")
+        self.assertEqual(self.reviewer_model(), "deepseek-flash")
+
+    def test_a_named_reviewer_model_wins_over_the_pair(self):
+        self.store.config.review_pairs = {"deepseek-flash": "glm-flash"}
+        self.started_with_model("deepseek-flash")
+        self.request(reviewer="pi", model="zai/glm-5.3")
+        self.assertEqual(self.reviewer_model(), "zai/glm-5.3")
+
+    def test_a_reviewer_of_another_kind_ignores_the_pair(self):
+        self.store.config.review_pairs = {"deepseek-flash": "glm-flash"}
+        self.started_with_model("deepseek-flash")
+        result = self.request(reviewer="claude")
+        self.assertIsNone(self.reviewer_model())
+        self.assertIsNone(result["model"])
+
+    def test_a_build_model_without_a_pair_keeps_the_default_model(self):
+        self.store.config.review_pairs = {"other": "model"}
+        self.store.config.start_agent = "pi"
+        self.store.config.start_model = "start/one"
+        self.started_with_model("deepseek-flash")
+        self.request(reviewer="pi")
+        self.assertEqual(self.reviewer_model(), "start/one")
+
+    def test_the_paired_model_takes_its_own_saved_level(self):
+        self.store.config.review_pairs = {"deepseek-flash": "glm-flash"}
+        self.store.config.thinking = {"deepseek-flash": "low", "glm-flash": "xhigh"}
+        self.started_with_model("deepseek-flash")
+        self.request(reviewer="pi")
+        args = self.reviewer_start()
+        self.assertEqual(args[args.index("--thinking") + 1], "xhigh")
+
     def test_a_pi_reviewer_without_a_level_takes_the_saved_one_of_its_model(self):
         self.store.config.thinking = {"zai/glm-5.3": "xhigh", "start/one": "minimal"}
         self.store.config.start_model = "start/one"

@@ -43,7 +43,7 @@ from .model import HerdboardError, IoError, NotFoundError
 from .plan import Planner
 from .promote import Promoter
 from .review import Reviewer
-from .start import Starter, _main_checkout, register_checkout
+from .start import Starter, _main_checkout, find_record, register_checkout
 from .store import CardView, Store
 from .views import INIT_MESSAGE, VIEW_NAMES, LinearResult, Views
 
@@ -649,9 +649,20 @@ def _attachments_text(files: list[dict]) -> list[str]:
     return ["--- attachments ---", *(entry["path"] for entry in files)] if files else []
 
 
-def _show_text(card: CardView, log: list[dict] | None = None, files: list[dict] | None = None) -> str:
+def _work_text(work: dict | None) -> list[str]:
+    if not work or not work.get("agent"):
+        return []
+    agent = " ".join(part for part in (work["agent"], work.get("model")) if part)
+    return [f"agent: {agent}" + (f" ({work['thinking']})" if work.get("thinking") else "")]
+
+
+def _show_text(
+    card: CardView, log: list[dict] | None = None, files: list[dict] | None = None, work: dict | None = None
+) -> str:
     if card.source == "linear":
-        return "\n".join([_show_linear_text(card), *_attachments_text(files or []), *_log_text(log or [])])
+        return "\n".join(
+            [_show_linear_text(card), *_work_text(work), *_attachments_text(files or []), *_log_text(log or [])]
+        )
     lines = [card.title, f"{card.board} / {card.column}", f"ref: {card.ref}"]
     if card.parent:
         lines.append(f"parent: {card.parent}")
@@ -661,6 +672,7 @@ def _show_text(card: CardView, log: list[dict] | None = None, files: list[dict] 
         lines.append(f"due: {card.due}")
     if card.tags:
         lines.append("tags: " + ", ".join(card.tags))
+    lines.extend(_work_text(work))
     lines.extend(card.body)
     lines.extend(_attachments_text(files or []))
     lines.extend(_log_text(log or []))
@@ -863,6 +875,15 @@ def _card_attachments(ctx: _Context, card: CardView) -> list[dict]:
     return attachments.listing(ctx.config, card.ref)
 
 
+def _card_work(ref: str) -> dict | None:
+    """The agent, model and thinking level that the card's start record names, or None without a record."""
+    found = find_record(ref)
+    if found is None:
+        return None
+    record = found[1]
+    return {key: record.get(key) for key in ("agent", "model", "thinking")}
+
+
 def _cmd_show(ctx: _Context) -> dict:
     ref = ctx.args.ref
     if LINEAR_REF.match(ref):
@@ -875,6 +896,7 @@ def _cmd_show(ctx: _Context) -> dict:
             "log": _card_log(ctx, card),
             "attachments": _card_attachments(ctx, card),
             "factory": factory.summary(factory.factory_state(card.ref)),
+            "work": _card_work(card.ref),
         }
     card = ctx.store.show(ref, archived=True)
     _mark_changes(ctx, [card])
@@ -883,6 +905,7 @@ def _cmd_show(ctx: _Context) -> dict:
         "log": _card_log(ctx, card),
         "attachments": _card_attachments(ctx, card),
         "factory": factory.summary(factory.factory_state(card.ref)),
+        "work": _card_work(card.ref),
     }
 
 
@@ -2377,6 +2400,8 @@ def _render(command: str, result: dict, as_json: bool, action: str | None = None
                 data["attachments"] = result["attachments"]
             if result.get("factory") is not None:
                 data["factory"] = result["factory"]
+            if "work" in result:
+                data["work"] = result["work"]
             if result.get("hint"):
                 data["hint"] = result["hint"]
             if "notice" in result:
@@ -2395,7 +2420,7 @@ def _render(command: str, result: dict, as_json: bool, action: str | None = None
     elif command == "list":
         print(_list_text(result["cards"]))
     elif command == "show":
-        print(_show_text(result["card"], result.get("log"), result.get("attachments")))
+        print(_show_text(result["card"], result.get("log"), result.get("attachments"), result.get("work")))
     elif command == "promote":
         print(_card_line(result["card"]))
         if result["sub_issues"]:

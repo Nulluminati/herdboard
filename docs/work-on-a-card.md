@@ -188,7 +188,7 @@ Herdr restores the pane after a restart, but as a bare shell: it keeps the label
 `herdboard review <id>` has three modes:
 
 - `--human` (the default) opens the branch diff in Hunk, in a split next to the card's agent. Your Hunk comments go to that agent. A second `review` reuses the open Hunk pane. Hunk uses much memory, so herdboard closes the pane when the card leaves Review.
-- `--agent` has a second agent review the work. By default, pi reviews Claude's work, Codex reviews pi's work, and Claude reviews Codex's work. `--reviewer`, `--model` and `--thinking` change this. Without `--thinking`, a pi reviewer uses the saved level of its model.
+- `--agent` has a second agent review the work. By default, pi reviews Claude's work, Codex reviews pi's work, and Claude reviews Codex's work. `--reviewer`, `--model` and `--thinking` change this. Without `--thinking`, a pi reviewer uses the saved level of its model. A reviewer of the builder's agent kind without `--model` takes the other model of the build model's pair in `[review_pairs]`. See [Review model pairs](configuration.md#review-model-pairs).
 - `--both` runs the agent review first, and opens Hunk when the findings are ready.
 
 When the card's agent no longer runs, `review` starts a new one of the same kind. Its first message has the card and the full log.

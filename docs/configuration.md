@@ -49,6 +49,9 @@ code = { agent = "pi", model = "zai/glm-5.3", thinking = "medium" }
 [thinking]
 # "zai/glm-5.3" = "high"   # pi only: the level that herdboard last chose for this model
 
+[review_pairs]
+# "deepseek-flash" = "glm-flash"   # an agent review of one model's work by the same agent kind uses the other
+
 [linear]
 # enabled = true           # default: on when a key source is configured
 api_key_env = "LINEAR_API_KEY"
@@ -113,6 +116,17 @@ A start, plan, agent review or pull request review without `--thinking` uses the
 When `start`, `plan` or `review` names no model, herdboard uses `start_model`, else pi's own default model. The dialog's "pi default" row is that same model. So the level always belongs to the model that runs. pi's own default has a name only in its `settings.json`, from `defaultProvider` and `defaultModel`; herdboard saves that model's level under that name.
 
 Remove a row by hand, or press `c` and choose "Agent default" for that model. herdboard keeps the table when it saves other settings.
+
+## Review model pairs
+
+An agent review can use the model that did not build the card. Pair two models in the `[review_pairs]` table:
+
+```toml
+[review_pairs]
+"deepseek-flash" = "glm-flash"
+```
+
+A pair works in both directions. herdboard records the agent and model that each card starts with; `show` gives them in `work`. When `review --agent` names no `--model` and the reviewer is the builder's agent kind, the reviewer takes the other model of the build model's pair. So `review <id> --agent --reviewer pi` of a card that pi built with `deepseek-flash` runs pi with `glm-flash`. A model is in one pair at most. `--model` always wins. A reviewer of another agent kind, or a build model without a pair, keeps the usual default model.
 
 ## Display icons
 

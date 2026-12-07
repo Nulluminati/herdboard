@@ -393,6 +393,35 @@ class ConfigTest(unittest.TestCase):
     def test_thinking_levels_without_a_table_are_empty(self):
         self.assertEqual(load_config(self.write(self.dir / "a.toml", 'theme = "nord"\n')).thinking, {})
 
+    def test_review_pairs_load_in_both_directions(self):
+        from herdboard.config import paired_model
+
+        path = self.write(self.dir / "a.toml", '[review_pairs]\n"deepseek-flash" = "glm-flash"\n')
+        config = load_config(path)
+        self.assertEqual(config.review_pairs, {"deepseek-flash": "glm-flash"})
+        self.assertEqual(paired_model(config, "deepseek-flash"), "glm-flash")
+        self.assertEqual(paired_model(config, "glm-flash"), "deepseek-flash")
+        self.assertIsNone(paired_model(config, "opus"))
+        self.assertIsNone(paired_model(config, None))
+
+    def test_review_pairs_without_a_table_are_empty(self):
+        self.assertEqual(load_config(self.write(self.dir / "a.toml", 'theme = "nord"\n')).review_pairs, {})
+
+    def test_review_pairs_reject_a_bad_model_or_a_model_in_two_pairs(self):
+        for text in (
+            '[review_pairs]\n"a/b" = 3\n',
+            '[review_pairs]\n"a/b" = ""\n',
+            '[review_pairs]\n"a/b" = "c d"\n',
+            '[review_pairs]\n"a/b" = "a/b"\n',
+            '[review_pairs]\n"a" = "b"\n"c" = "b"\n',
+            '[review_pairs]\n"a" = "b"\n"b" = "c"\n',
+            'review_pairs = "a"\n',
+        ):
+            with self.subTest(text=text):
+                path = self.write(self.dir / "a.toml", text)
+                with self.assertRaisesRegex(HerdboardError, "review_pairs"):
+                    load_config(path)
+
     def test_thinking_levels_reject_a_bad_level_or_a_flat_value(self):
         for text in (
             '[thinking]\n"a/b" = "huge"\n',

@@ -19,7 +19,7 @@ from pathlib import Path
 
 from . import activity, attachments, pi_extensions, sandbox
 from . import start as start_module
-from .config import AGENTS, LENSES, THINKING_LEVELS, thinking_levels
+from .config import AGENTS, LENSES, THINKING_LEVELS, paired_model, thinking_levels
 from .model import HerdboardError
 from .review import Reviewer, ReviewError
 from .start import NEW_REPO, REPOLESS, _lock, _read, _write, find_record, herdr, safe_key, state_dir
@@ -339,7 +339,11 @@ class AgentReviewer(Reviewer):
             raise ReviewError(
                 f"{ref} has no repository, so Hunk cannot open. Use `herdboard review {ref} --agent`.", "no_repository"
             )
-        kind = reviewer or REVIEWERS[record.get("agent") or self.config.start_agent]
+        builder = record.get("agent") or self.config.start_agent
+        kind = reviewer or REVIEWERS[builder]
+        if model is None and kind == builder:
+            # A reviewer of the builder's kind takes the other model of the build model's pair.
+            model = paired_model(self.config, record.get("model"))
         levels = thinking_levels(kind)
         if thinking is not None and thinking not in levels:
             raise ReviewError(f"Thinking must be one of {', '.join(levels)}", "usage")

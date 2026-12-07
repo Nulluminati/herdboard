@@ -454,6 +454,18 @@ class CommandTests(CliTestCase):
         data = self.run_json("show", card["ref"], directory=self.plain)
         self.assertEqual(data["card"]["ref"], card["ref"])
 
+    def test_show_names_the_agent_and_model_that_the_card_started_with(self):
+        card = self.run_json("add", "buy", directory=self.plain)["card"]
+        self.assertIsNone(self.run_json("show", card["ref"], directory=self.plain)["work"])
+        state = Path(os.environ["XDG_STATE_HOME"]) / "herdboard"
+        state.mkdir(parents=True, exist_ok=True)
+        record = {"ref": card["ref"], "agent": "pi", "model": "deepseek-flash", "thinking": "high", "pane_id": "p1"}
+        (state / "starts.json").write_text(json.dumps({card["ref"]: record}))
+        data = self.run_json("show", card["ref"], directory=self.plain)
+        self.assertEqual(data["work"], {"agent": "pi", "model": "deepseek-flash", "thinking": "high"})
+        out, _ = self.run_cli("show", card["ref"], directory=self.plain)
+        self.assertIn("agent: pi deepseek-flash (high)", out.splitlines())
+
     def test_json_cards_have_no_board_only_agent_fields(self):
         card = self.run_json("add", "buy", directory=self.plain)["card"]
         data = self.run_json("show", card["ref"], directory=self.plain)["card"]

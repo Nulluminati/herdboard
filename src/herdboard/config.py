@@ -198,6 +198,9 @@ class Config:
     mockup_model: str = "gpt-6.1-sol"
     # The thinking level that the user last chose for each model, by model name.
     thinking: dict[str, str] = field(default_factory=dict)
+    # Model pairs for agent reviews, as `[review_pairs]` rows such as "deepseek-flash" = "glm-flash".
+    # A reviewer of the builder's agent kind with no named model takes the other model of its pair.
+    review_pairs: dict[str, str] = field(default_factory=dict)
     # Models the board offers for pi; None reads pi's own `enabledModels`.
     pi_models: list[str] | None = None
     # Models the board offers for Codex; None reads Codex's visible cached models.
@@ -549,6 +552,40 @@ def _load_thinking(path: Path, data: dict) -> dict[str, str]:
     return dict(table)
 
 
+REVIEW_PAIRS_TABLE = "review_pairs"
+
+
+def _load_review_pairs(path: Path, data: dict) -> dict[str, str]:
+    """The `[review_pairs]` table: each row pairs two models, and a model is in one pair at most."""
+    table = data.get(REVIEW_PAIRS_TABLE, {})
+    if not isinstance(table, dict):
+        raise HerdboardError(f'{path}: review_pairs must be a table of model names, such as "a" = "b"')
+    seen = set()
+    for model, other in table.items():
+        for name in (model, other):
+            if not isinstance(name, str) or not name or any(ch.isspace() for ch in name):
+                raise HerdboardError(f"{path}: review_pairs must pair single model names, such as zai/glm-5.3")
+        if model == other:
+            raise HerdboardError(f"{path}: review_pairs pairs {model} with itself")
+        for name in (model, other):
+            if name in seen:
+                raise HerdboardError(f"{path}: review_pairs names {name} in more than one pair")
+            seen.add(name)
+    return dict(table)
+
+
+def paired_model(config: Config, model: str | None) -> str | None:
+    """The other model of `model`'s `[review_pairs]` pair, or None when it has no pair."""
+    if model is None:
+        return None
+    for one, other in config.review_pairs.items():
+        if model == one:
+            return other
+        if model == other:
+            return one
+    return None
+
+
 def check_factory_preset_name(name: str) -> None:
     if not re.fullmatch(r"[a-z0-9-]+", name) or name in ("default", "custom"):
         raise HerdboardError("Preset names must use a-z, 0-9 and -; default and custom are reserved")
@@ -723,6 +760,7 @@ def load_config(path: Path | None = None) -> Config:
         config.mockup_model = mockup_model
     config.pi_models = _string_list(path, data, "pi_models")
     config.thinking = _load_thinking(path, data)
+    config.review_pairs = _load_review_pairs(path, data)
     config.codex_models = _string_list(path, data, "codex_models")
     config.start_column = _string(path, data, "start_column") or config.linear.columns["started"]
     config.theme = _string(path, data, "theme") or config.theme
