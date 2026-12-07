@@ -876,9 +876,10 @@ def _card_attachments(ctx: _Context, card: CardView) -> list[dict]:
 
 
 def _card_work(ref: str) -> dict | None:
-    """The agent, model and thinking level that the card's start record names, or None without a record."""
+    """The agent, model and thinking level that the card's start record names.
+    None when the card has no start record, or the record names no agent."""
     found = find_record(ref)
-    if found is None:
+    if found is None or not found[1].get("agent"):
         return None
     record = found[1]
     return {key: record.get(key) for key in ("agent", "model", "thinking")}

@@ -16,6 +16,12 @@ All notable changes to herdboard are in this file. The format follows
   goes only to cards on private repositories, where strangers cannot comment.
   The `pr_feedback_prompt` setting (`private`, `all` or `off`) in the config or
   a board's `board.toml` changes this.
+- A `[review_pairs]` table in the config pairs two models, such as
+  `"deepseek-flash" = "glm-flash"`. An agent review by the builder's agent kind
+  without `--model` runs the other model of the build model's pair, so the
+  reviewer does not reuse the model that built the card. `--model` still wins.
+- `show` gives the agent, model and thinking level that a card started with, in
+  the `work` field of its JSON output and in an `agent:` line of its text output.
 
 ### Fixed
 

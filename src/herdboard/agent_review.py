@@ -343,7 +343,11 @@ class AgentReviewer(Reviewer):
         kind = reviewer or REVIEWERS[builder]
         if model is None and kind == builder:
             # A reviewer of the builder's kind takes the other model of the build model's pair.
-            model = paired_model(self.config, record.get("model"))
+            built = record.get("model")
+            if built is None and builder == "pi":
+                # A pi start without a model runs the model that `agent_model` resolves, and records None.
+                built = start_module.agent_model(self.config, None)
+            model = paired_model(self.config, built)
         levels = thinking_levels(kind)
         if thinking is not None and thinking not in levels:
             raise ReviewError(f"Thinking must be one of {', '.join(levels)}", "usage")

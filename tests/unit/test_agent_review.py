@@ -630,6 +630,24 @@ class RequestTests(AgentReviewTestCase):
         self.request(reviewer="pi")
         self.assertEqual(self.reviewer_model(), "deepseek-flash")
 
+    def test_a_pi_card_started_without_a_model_pairs_pis_default_model(self):
+        # pi runs its own default model, and the start record keeps no model name.
+        self.store.config.review_pairs = {"deepseek-flash": "glm-flash"}
+        with patch.object(start, "pi_default_model", return_value="deepseek-flash"):
+            self.started_with_model(None)
+            self.assertIsNone(self.records()[self.card.ref]["model"])
+            self.request(reviewer="pi")
+        self.assertEqual(self.reviewer_model(), "glm-flash")
+
+    def test_a_claude_card_started_without_a_model_does_not_pair_pis_default_model(self):
+        self.store.config.review_pairs = {"deepseek-flash": "glm-flash"}
+        result = self.starter.start(self.card.ref, agent="claude")
+        self.worktree = Path(result["worktree_path"])
+        self.commit(self.worktree, "a.txt", "a\n", "feat: a")
+        with patch.object(start, "pi_default_model", return_value="deepseek-flash"):
+            self.request(reviewer="claude")
+        self.assertIsNone(self.reviewer_model())
+
     def test_a_named_reviewer_model_wins_over_the_pair(self):
         self.store.config.review_pairs = {"deepseek-flash": "glm-flash"}
         self.started_with_model("deepseek-flash")

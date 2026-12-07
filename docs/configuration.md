@@ -126,7 +126,7 @@ An agent review can use the model that did not build the card. Pair two models i
 "deepseek-flash" = "glm-flash"
 ```
 
-A pair works in both directions. herdboard records the agent and model that each card starts with; `show` gives them in `work`. When `review --agent` names no `--model` and the reviewer is the builder's agent kind, the reviewer takes the other model of the build model's pair. So `review <id> --agent --reviewer pi` of a card that pi built with `deepseek-flash` runs pi with `glm-flash`. A model is in one pair at most. `--model` always wins. A reviewer of another agent kind, or a build model without a pair, keeps the usual default model.
+A pair works in both directions. herdboard records the agent and model that each card starts with; `show` gives them in `work`. When `review --agent` names no `--model` and the reviewer is the builder's agent kind, the reviewer takes the other model of the build model's pair. So `review <id> --agent --reviewer pi` of a card that pi built with `deepseek-flash` runs pi with `glm-flash`. A pi card started without a model ran `start_model`, else pi's own default model, and that model's pair applies. A model is in one pair at most. `--model` always wins. A reviewer of another agent kind, or a build model without a pair, keeps the usual default model.
 
 ## Display icons
 

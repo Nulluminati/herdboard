@@ -466,6 +466,15 @@ class CommandTests(CliTestCase):
         out, _ = self.run_cli("show", card["ref"], directory=self.plain)
         self.assertIn("agent: pi deepseek-flash (high)", out.splitlines())
 
+    def test_show_gives_no_work_for_a_start_record_without_an_agent(self):
+        card = self.run_json("add", "buy", directory=self.plain)["card"]
+        state = Path(os.environ["XDG_STATE_HOME"]) / "herdboard"
+        state.mkdir(parents=True, exist_ok=True)
+        (state / "starts.json").write_text(json.dumps({card["ref"]: {"ref": card["ref"], "pane_id": "p1"}}))
+        self.assertIsNone(self.run_json("show", card["ref"], directory=self.plain)["work"])
+        out, _ = self.run_cli("show", card["ref"], directory=self.plain)
+        self.assertFalse(any(line.startswith("agent:") for line in out.splitlines()))
+
     def test_json_cards_have_no_board_only_agent_fields(self):
         card = self.run_json("add", "buy", directory=self.plain)["card"]
         data = self.run_json("show", card["ref"], directory=self.plain)["card"]
