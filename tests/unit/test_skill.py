@@ -204,6 +204,8 @@ class SkillTests(unittest.TestCase):
         }
         # StartError takes its code in the constructor; this is its default.
         known.add("start_failed")
+        # `launch_agent` refuses a start record with no agent pane.
+        known.add("no_pane")
         # Herdr's own error codes pass through `start` unchanged.
         known.add("worktree_create_failed")
         self.assertEqual(named - known, set())
