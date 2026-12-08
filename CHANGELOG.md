@@ -6,6 +6,8 @@ All notable changes to herdboard are in this file. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-08
+
 ### Added
 
 - The board now reads each started card's open pull request for new review
@@ -16,6 +18,20 @@ All notable changes to herdboard are in this file. The format follows
   goes only to cards on private repositories, where strangers cannot comment.
   The `pr_feedback_prompt` setting (`private`, `all` or `off`) in the config or
   a board's `board.toml` changes this.
+- `herdboard decide <ref> --fix N,N --skip N,N --note TEXT` sends a review
+  decision to the card's agent. It logs the decision on the card, moves the card
+  back to the start column when work is left, and prompts the live agent with
+  the decision and the findings file.
+- `herdboard factory <id> --restart`, and `F` on a card with a factory run,
+  start a new run with the current plan and the stored run settings. The
+  worktree, branch, commits and a live builder stay, and the new worker prompts
+  that builder once with its new brief.
+- The board and the detail view count the lines that a card's worktree changes
+  since its base, and `show` and `list --json` give the same counts in a
+  `changes` field. herdboard counts the worktrees in parallel, so the count
+  arrives quickly for many cards.
+- herdboard now tells a started card's live agent when the card's title, details
+  or attachments change, so the agent works from the new text.
 - A `[review_pairs]` table in the config pairs two models, such as
   `"deepseek-flash" = "glm-flash"`. An agent review by the builder's agent kind
   without `--model` runs the other model of the build model's pair, so the
@@ -47,11 +63,75 @@ All notable changes to herdboard are in this file. The format follows
   is a linked clone. It refused the whole update with a `git pull` hint, which
   does not update the command. The hint now shows only when the clone is older
   than the release.
-- A factory round with a confirmed problem no longer reads as clean. A lens that left a code fence
-  open at the end of its findings merged the round file so that its fence ran into the next lens's
-  closing fence, and everything between, the next lens's confirmed problems included, parsed as one
-  code block. The worker now judges each round by the counts that it measured per lens, and the
-  merged file closes a fence that a lens leaves open, with a note above it.
+- A factory round with a confirmed problem no longer reads as clean. A lens that
+  left a code fence open at the end of its findings merged the round file so that
+  its fence ran into the next lens's closing fence, and everything between, the
+  next lens's confirmed problems included, parsed as one code block. The worker
+  now judges each round by the counts that it measured per lens, and the merged
+  file closes a fence that a lens leaves open, with a note above it.
+- A review whose findings or verdict is written in another style no longer
+  counts as clean. herdboard now counts a `*`, `+`, numbered or indented bullet,
+  a section at another heading level, in bold or with a count or trailing marks,
+  and a tab as an indent of four columns. It reads a verdict line with Markdown
+  marks or inline-code backticks, accepts a status, verdict or outcome in any
+  capitalisation, and ignores a byte order mark at the start of the file.
+- A missing report, result, approval or outcome is reported again when another
+  reason's text holds its file name or a prefix of it, or holds a criterion ID
+  that starts the same way.
+- The untracked line count no longer hangs the board. An untracked symlink to
+  `/dev/zero` or to a FIFO passed the size check and blocked the read, so
+  `show`, `list --json` and the card's file check waited forever. herdboard now
+  reads only a regular file, opens it without following a link or blocking on a
+  pipe, and reads at most one byte over the limit.
+- herdboard's read-only git commands no longer take the worktree's
+  `.git/index.lock`. A `git status` that refreshed the index made the card
+  agent's own `git add` or `git commit` fail, and a good factory run turned into
+  "changes needed". The counts also stop after 5 seconds when git hangs and now
+  count files with non-UTF-8 names.
+- herdboard now runs the details and board panes again after a Herdr restart.
+  Herdr restores a pane's label and folder but not its command, so those panes
+  came back as bare shells. Each pane's restore record now names its Herdr
+  session, so one session does not delete another's records or run its command,
+  and a restored shell panel is recognised by a login or versioned shell name.
+- herdboard now refuses a card edit from every agent pane of the card, not only
+  from the work pane. The planner, agent reviewer, pull request writer and the
+  factory reviewer and approver panes could change the title and details.
+- A start record with no pane id no longer crashes an edit, a notice or a
+  rebase restart. herdboard refuses to launch the agent with a `start_failed`
+  error that asks you to start the card again, and sends no notice until the
+  card's agent has a pane.
+- A notice that Herdr does not answer, or that leaves no log entry, no longer
+  passes without a word. herdboard now warns in both cases, checks a Linear
+  parent before it writes an edit, and refuses a parent that `set_parent`
+  refuses before the edit changes anything.
+- `herdboard automation pause`, `resume` and `edit` now save an automation whose
+  saved schedule, agent, model or tags are stale. herdboard checks them only
+  when a change sets them.
+- An automation entry with no created time now anchors its interval on its last
+  due time, not on today. An `every N days` or `every N weeks` entry used to
+  fire at every due time.
+- The agent brief now names the board folder that the card is on, not a literal
+  `~/todos`, so an agent with a configured `todos_dir` is told the right folder.
+  The brief's `python -m herdboard` fallback now runs with `python -I`, so a
+  module in the card worktree cannot run in place of the installed tool.
+- `herdboard convert-store` now refuses a project file whose name would put the
+  board outside the `boards` folder, and names a board the same way on every
+  Python version.
+- A card that moves to another board or gets a parent now counts the sub-cards
+  that are already archived in that total.
+- A note with CRLF line endings now closes its code fence, so the text after it
+  is not read as code.
+- `herdboard unarchive --help` now names the card ID, not an old archive
+  reference.
+- New pull request feedback now shows only on the pull request that herdboard
+  read it for, marks a full comment window, tells each comment once, and names
+  repeat feedback plainly. A board's `pr_feedback_prompt` now stays when the
+  board's Linear tables are bad.
+- Card notices and pull request writer prompts now name the command that runs
+  this herdboard, so a linked clone or a different install runs the right one.
+- An agent review of a pi card that started without a model now pairs the model
+  that pi resolves, not a missing model. `show` reports no work for a start
+  record that names no agent.
 
 ## [0.3.0] - 2026-11-17
 
