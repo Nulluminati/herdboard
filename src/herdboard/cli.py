@@ -18,6 +18,7 @@ from . import (
     agent_states,
     attachments,
     automations,
+    decision,
     factory,
     git_changes,
     mockup,
@@ -337,6 +338,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub.add_argument("--model", help="the reviewer's model, such as sonnet or zai/glm-5.3")
     sub.add_argument("--thinking", choices=THINKING_LEVELS, help="the reviewer's thinking level")
+
+    sub = command(
+        "decide",
+        "log your decision on an agent review and send it to the card's agent; with work to do, "
+        "the card moves back to the start column",
+    )
+    sub.add_argument("ref")
+    sub.add_argument("--fix", default="", metavar="N,N", help="the findings to fix, such as 1,3")
+    sub.add_argument("--skip", default="", metavar="N,N", help="the findings to leave as they are, such as 2,4")
+    sub.add_argument("--note", help="more instructions for the card's agent")
 
     sub = command("review-wait", "wait for an agent review and deliver it (run by review --agent)")
     sub.add_argument("ref")
@@ -1414,6 +1425,33 @@ def _cmd_review(ctx: _Context) -> dict:
     }
 
 
+def _cmd_decide(ctx: _Context) -> dict:
+    args = ctx.args
+    linear = LINEAR_REF.match(args.ref)
+    ref = args.ref.upper() if linear else ctx.store.show(args.ref).ref
+    column = ctx.config.start_column
+
+    def move() -> CardView:
+        if linear:
+            card = ctx.linear_card(ctx.writer.move(ref, column, None, ctx.ask()))
+        else:
+            card = ctx.store.show(ref)
+            if card.column.casefold() != column.casefold():
+                card = ctx.store.move(ref, column)
+        start_module.card_changed(card)
+        return card
+
+    return decision.decide(
+        ctx.store,
+        ref,
+        decision.parse_numbers(args.fix) if args.fix else [],
+        decision.parse_numbers(args.skip) if args.skip else [],
+        args.note,
+        move,
+        config_file=config_path(args.config),
+    )
+
+
 def _cmd_review_wait(ctx: _Context) -> dict:
     ref = ctx.args.ref
     code = agent_review.wait(
@@ -2100,6 +2138,7 @@ COMMANDS = {
     "sidebar-refresh": _cmd_sidebar_refresh,
     "restore-panes": _cmd_restore_panes,
     "review": _cmd_review,
+    "decide": _cmd_decide,
     "review-wait": _cmd_review_wait,
     "pr-wait": _cmd_pr_wait,
     "pr-sync": _cmd_pr_sync,
@@ -2276,6 +2315,16 @@ def _render(command: str, result: dict, as_json: bool, action: str | None = None
             print(f"{result['ref']}: Hunk review in pane {result['review_pane']} (workspace {result['workspace_id']})")
             if result["agent_restarted"]:
                 print("The agent was gone; a new agent started with the card and its log.")
+        return
+    if command == "decide":
+        if as_json:
+            card = result["card"]
+            _emit_json({**result, "card": _card_dict(card) if card is not None else None})
+        else:
+            line = f"{result['ref']}: sent the review decision to agent {result['agent']}"
+            if result["card"] is not None:
+                line += f"; the card is in {result['card'].column}"
+            print(line)
         return
     if command in ("merge", "finish"):
         if as_json:

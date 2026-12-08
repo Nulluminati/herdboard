@@ -94,6 +94,7 @@ Ask the user first before these. They change shared Linear data, open workspaces
 - `plan` (creates the card's worktree when needed, and starts a planner agent in a tab in it).
 - `mockup` (takes up to a few minutes and uses the user's ChatGPT subscription).
 - `review` (focuses the card's workspace and opens Hunk; it can start a new agent). `review --agent` and `--both` also start a reviewer agent.
+- `decide` (moves the card back to work and prompts its agent). Run it only with the user's decision.
 - `merge` and `finish` (change the base branch, remove the worktree and delete the branch). Never run them for the card you work on.
 - `pr-review` (opens a workspace and Hunk, and starts a reviewer agent), `pr-review-refresh` (moves `pr/<N>` and reopens Hunk) and `pr-review-finish` (removes the PR's worktree and branch).
 - `delete <id> --yes` (removes a todo for good; Linear issues cannot be deleted here).
@@ -127,6 +128,7 @@ herdboard --json review tep3                  # open the card's branch diff in H
 herdboard --json details --open tep3          # reopen the card's details pane above its agent or planner
 herdboard --json review tep3 --agent --reviewer pi --model zai/glm-5.3   # another agent reviews; the card's agent gets the findings
 herdboard --json review tep3 --both           # an agent review first, then Hunk
+herdboard --json decide tep3 --fix 1,3 --skip 2 --note "..."   # log the user's review decision and send it to the card's agent
 herdboard --json merge tep3                   # the repository's mode: local (rebase, fast-forward, finish) or PR
 herdboard --json merge tep3 --pr              # an agent writes the description, then a draft PR opens; the card stays in Review
 herdboard --json merge tep3 --pr --rewrite    # an open PR: an agent rewrites its description (without --rewrite: push only)
@@ -173,7 +175,7 @@ Reviewers (`review --agent`, the `merge --pr` writer, `pr-review`) run in a sand
 4. Commit every change on the card's branch, with conventional commit messages.
 5. When the work is ready for the user to check, commit it, then run `herdboard --json move <id> Review`.
 6. When review feedback arrives, move the card to `In progress`. Fix, commit, and move it back to Review.
-7. When an agent review arrives, read the findings file. Answer with one table: `| # | Description | Severity | Agree/Disagree | Reasoning |`, one row for each finding. In Description, describe the finding briefly in your own words: say what the problem is. Do not give only the finding's name or number. In Severity, give the reviewer's severity, or `question` for a risk or question. In Reasoning, say why you agree or disagree. Record the answer with `herdboard --json log <id> "..."`. Do not change code. Wait for the user to decide what to fix.
+7. When an agent review arrives, read the findings file. Answer with one table: `| # | Description | Severity | Agree/Disagree | Reasoning |`, one row for each finding. In Description, describe the finding briefly in your own words: say what the problem is. Do not give only the finding's name or number. In Severity, give the reviewer's severity, or `question` for a risk or question. In Reasoning, say why you agree or disagree. Record the answer with `herdboard --json log <id> "..."`. Do not change code. Wait for the user to decide what to fix. The decision arrives as a prompt that starts with `The user decided on the agent review of card <id>:`. Make only the changes it asks for, commit, and move the card to Review.
 8. Do not push, merge, rebase onto another branch, or remove the worktree. herdboard does that. One exception: after a PR feedback prompt (see below), push your fixes with `herdboard --json merge <id> --pr`.
 9. Do not run `done`. The user moves the card to Done.
 
@@ -267,7 +269,7 @@ Errors are JSON on stdout: `{"error": {"code": "...", "message": "..."}}`. Exit 
 | `new_commits` | The PR has commits that its review worktree does not have. Ask the user, then run `pr-review-refresh <N>` before `pr-review <N>`. |
 | `unsent_notes` | Hunk still has notes of the user that are not submitted. Tell the user. Use `--force` only when they say so. |
 | `gh_failed`, `git_failed`, `hunk_failed` | A `gh`, `git` or `hunk` command failed. Tell the user the message. For `pr-review-finish`, `git_failed` means Git kept `pr/<N>`: the review stays, and a second finish deletes the branch. For `pr-review-refresh` or `pr-review`, `hunk_failed` can mean Hunk refused saved notes: they stay saved, and a second refresh applies them again. |
-| `agent_unavailable` | No agent runs in the card's pane, so review comments have no target. Tell the user the message. |
+| `agent_unavailable` | No agent runs in the card's pane, so review comments or a review decision have no target. Tell the user the message. |
 | `plan_running` | A planner for the card still runs in a Herdr tab. Tell the user to finish or close it. |
 | `review_running` | An agent review of the card still runs. Tell the user; its findings arrive by themselves. |
 | `nothing_to_review` | The card branch has no commits since its base and no uncommitted changes. Tell the user. |
