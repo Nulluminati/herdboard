@@ -49,7 +49,7 @@ class ParseTests(unittest.TestCase):
             ("## Confirmed problems\n- a.py:1: bug.\n", "findings.json is not valid JSON"),
             ('{"version": 1, "version": 1, "problems": [], "questions": [], "limits": []}', "duplicate key 'version'"),
             ("[]", "findings.json must be one JSON object"),
-            (json.dumps(changed(notes="x")), "unknown key notes"),
+            (json.dumps(changed(notes="x")), "unknown key 'notes'"),
             (json.dumps(changed(version=2)), "version must be 1"),
             (json.dumps(changed(version=True)), "version must be 1"),
             (json.dumps({"version": 1, "questions": [], "limits": []}), "problems must be a list"),
@@ -60,7 +60,7 @@ class ParseTests(unittest.TestCase):
             (json.dumps(changed(problems=[{**problem, "line": True}])), "problems[0].line"),
             (json.dumps(changed(problems=[{**problem, "path": 3}])), "problems[0].path"),
             (json.dumps(changed(problems=[{**problem, "fix": ""}])), "problems[0].fix"),
-            (json.dumps(changed(problems=[{**problem, "extra": 1}])), "problems[0] has unknown key extra"),
+            (json.dumps(changed(problems=[{**problem, "extra": 1}])), "problems[0] has unknown key 'extra'"),
             (json.dumps(changed(problems=["a.py:1: bug"])), "problems[0] must be a JSON object"),
             (json.dumps(changed(questions=[{k: v for k, v in question.items() if k != "concern"}])), "concern"),
             (json.dumps(changed(limits=[3])), "limits[0] must be text"),
@@ -68,6 +68,15 @@ class ParseTests(unittest.TestCase):
             with self.subTest(expected=expected):
                 found = self.problems(text)
                 self.assertTrue(any(expected in entry for entry in found), found)
+
+    def test_deep_nesting_is_a_problem_not_a_crash(self):
+        found = self.problems("[" * 100000 + "]" * 100000)
+        self.assertTrue(any("not valid JSON" in entry for entry in found), found)
+
+    def test_an_unknown_key_is_named_with_its_control_characters_escaped(self):
+        found = self.problems(json.dumps(changed(**{"a\u0000b\nc": 1})))
+        self.assertIn("unknown key 'a\\x00b\\nc'", " ".join(found))
+        self.assertFalse(any("\x00" in entry or "\n" in entry for entry in found))
 
     def test_every_problem_is_reported_at_once(self):
         value = changed(version=2, limits="none")

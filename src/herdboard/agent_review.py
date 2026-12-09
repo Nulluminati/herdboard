@@ -28,6 +28,9 @@ REVIEWERS = {"claude": "pi", "pi": "codex", "codex": "claude"}
 # A review of a large change can take long; the worker gives up after this.
 REVIEW_TIMEOUT_SECONDS = 30 * 60
 POLL_SECONDS = 5
+# The most characters of problems that a repair prompt quotes. The rest is cut, so the prompt stays one
+# short command argument.
+REPAIR_LIMIT = 2000
 REVIEW_COMMAND_RULES = """You may run any read-only command, such as `git log`, `git show`, `grep` or `gh`.
 Do not run the project's code, tests or builds from the shell.
 Do not start a server.
@@ -490,7 +493,11 @@ class OutputWatch:
 
     def _repair(self, problems: list[str], status: str | None) -> bool | str:
         """Send the one repair prompt and return False, or return the failure when the repair was sent."""
-        listed = " ".join(problems).replace("\n", " ")
+        # The problems quote the agent's own file: a control character, such as NUL, cannot go into a
+        # command argument, and Herdr rejects line breaks.
+        listed = "".join(ch if ch.isprintable() else " " for ch in " ".join(problems))
+        if len(listed) > REPAIR_LIMIT:
+            listed = listed[:REPAIR_LIMIT] + " (more problems cut)"
         if self.repaired or status is None:
             if not self.path.exists():
                 return f"The {self.role} wrote no {self.path.name}, also after a repair prompt"
@@ -501,11 +508,13 @@ class OutputWatch:
             f"Write it again with every problem fixed, in the format that {self.path.parent / 'request.md'} "
             "gives. Write it before you end your turn. Do not wait for another prompt."
         )
+        # The stamp comes first: a reviewer can rewrite the file before the prompt call returns.
+        before = self._stamp()
         try:
             herdr("agent", "prompt", self.pane, message)
         except HerdboardError as error:
             return f"The repair prompt did not reach the {self.role}: {error}"
-        self.repaired, self.worked, self.before_repair = True, False, self._stamp()
+        self.repaired, self.worked, self.before_repair = True, False, before
         return False
 
 

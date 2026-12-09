@@ -704,6 +704,33 @@ class WaitTests(AgentReviewTestCase):
         self.assertEqual(self.calls("pane", "close"), [["pane", "close", result["pane_id"]]])
         self.assertIn("done: 2 problems, 0 questions.", self.log()[-1])
 
+    def test_a_repair_prompt_has_no_control_characters_and_a_bounded_size(self):
+        self.fake.findings = json.dumps({"version": 1, "problems": [], "questions": [], "limits": [], "a\u0000": 1})
+        self.fake.repaired = findings_text()
+        self.fake.reviewer_states = ["working", "idle", "working", "idle"]
+        self.request()
+        self.assertEqual(self.wait(), 0, self.errors.getvalue())
+        [repair] = self.reviewer_prompts()
+        self.assertFalse(any(not ch.isprintable() for ch in repair[3]), repair[3])
+        long = agent_review.OutputWatch("p", self.folder / "findings.json", lambda path: [], "codex reviewer")
+        with patch.object(agent_review, "herdr") as herdr:
+            long._repair(["x" * 10000] * 10, "idle")
+        self.assertLess(len(herdr.call_args.args[3]), agent_review.REPAIR_LIMIT + 1000)
+
+    def test_a_repaired_file_written_during_the_prompt_counts_as_a_change(self):
+        path = self.root / "findings.json"
+        path.write_text("{ nope")
+        watch = agent_review.OutputWatch("p", path, agent_review.findings.problems_of, "codex reviewer")
+
+        def rewrite(*args, **kwargs):
+            # The reviewer answers before the prompt call returns.
+            path.write_text(findings_text())
+
+        with patch.object(agent_review, "herdr", side_effect=rewrite):
+            self.assertIs(watch._repair(["bad"], "idle"), False)
+        with patch.object(agent_review, "_reviewer_status", return_value="idle"):
+            self.assertIs(watch.poll(), True)
+
     def test_a_second_invalid_file_fails_the_review(self):
         self.fake.findings = "## Confirmed problems\n- a.py:1: bug.\n"
         self.fake.repaired = json.dumps({"version": 1, "problems": []})

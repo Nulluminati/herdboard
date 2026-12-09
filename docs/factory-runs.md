@@ -53,7 +53,7 @@ The contract errors:
 
 Nothing starts after either error. On the board, the `F` popup and the Custom form show the error and stay open: press escape, then `P` to update the plan. A factory automation whose plan has no valid contract adds no card: its last result is `plan_invalid`, and `doctor` reports `automation_plan_invalid`. When the copy on a spawned card fails the check, the card logs `Auto start failed: ...`, and the last result is `start_failed`.
 
-A run started before this policy has no contract: it stops at the approver with the restart command. Plan the card again to add a contract, then restart it. A plan that changes during a run makes the approval `changes needed`. The worker logs the change once, with the command that restarts the run: `herdboard factory <id> --restart`. See [Restart a run](#restart-a-run).
+A run started before this policy has no contract: it stops at the approver, or at once when its branch has no change, with the restart command. Plan the card again to add a contract, then restart it. A plan that changes during a run makes the approval `changes needed`. The worker logs the change once, with the command that restarts the run: `herdboard factory <id> --restart`. See [Restart a run](#restart-a-run).
 
 A Linear issue runs the same way. The ready signal is local, so the rounds make no Linear calls. The worker reads the issue once when it starts, and writes to Linear once: the final move to Review. That move cannot ask which state to use. When no state maps to Review, or several do and you have not chosen one before, the move fails. The log then says `Factory: the card did not move to Review: <reason>`, the verdict stays attached, and you move the issue by hand. See [Workflow states](linear.md#workflow-states).
 

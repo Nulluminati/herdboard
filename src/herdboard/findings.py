@@ -103,7 +103,7 @@ def _entries(value, name: str, keys: tuple[str, ...], problems: list[str]) -> li
             problems.append(f"{where} must be a JSON object.")
             continue
         found = len(problems)
-        problems += [f"{where} has unknown key {key}." for key in entry if key not in keys]
+        problems += [f"{where} has unknown key {key!r}." for key in entry if key not in keys]
         problems += [f"{where}.{key} is missing." for key in keys if key not in entry]
         if "severity" in keys and "severity" in entry and entry["severity"] not in SEVERITIES:
             problems.append(f"{where}.severity must be high, medium or low, not {entry['severity']!r}.")
@@ -124,11 +124,12 @@ def parse(text: str) -> Findings:
     """The findings in `text`. Raises FindingsError with every problem."""
     try:
         value = load_json(text)
-    except ValueError as error:
+    except (ValueError, RecursionError) as error:
+        # Deep nesting makes the decoder raise RecursionError: that file is invalid too.
         raise FindingsError([f"{NAME} is not valid JSON: {error}."]) from None
     if not isinstance(value, dict):
         raise FindingsError([f"{NAME} must be one JSON object."])
-    problems = [f"{NAME} has unknown key {key}." for key in value if key not in KEYS]
+    problems = [f"{NAME} has unknown key {key!r}." for key in value if key not in KEYS]
     version = value.get("version")
     if isinstance(version, bool) or version != VERSION:
         problems.append(f"{NAME} version must be {VERSION}, not {version!r}.")

@@ -289,6 +289,14 @@ def restart_command(ref) -> str:
     return f"herdboard factory {ref} --restart"
 
 
+def pre_policy_message(ref) -> str:
+    """Why a run from before the evidence policy cannot end: it has no contract, so nothing can approve it."""
+    return (
+        "this run started before the evidence policy, so it has no verification contract. "
+        f"Restart it with `{restart_command(ref)}`."
+    )
+
+
 def _close(panes) -> None:
     for pane in filter(None, panes):
         try:
@@ -792,7 +800,8 @@ def effective_verdict_text(
     if exceptions:
         lines += ["", "Exceptions that the approver gave:"]
         lines += [f"- {entry['check']}: {entry['reason']} Remaining risk: {entry['risk']}" for entry in exceptions]
-    prose = (approver_text or "").strip() or "(no verdict.md)"
+    # The prose stays as the approver wrote it: a leading indent can be Markdown.
+    prose = approver_text.rstrip() if approver_text and approver_text.strip() else "(no verdict.md)"
     lines += [
         "",
         "## The approver's verdict",
@@ -825,8 +834,7 @@ def run_approver(store, ref, record, card, writer=None) -> dict:
     if not under_policy(state):
         return {
             "stopped": False,
-            "error": "this run started before the evidence policy, so it has no verification contract. "
-            f"Restart it with `{restart_command(ref)}`.",
+            "error": pre_policy_message(ref),
         }
     folder = Path(state["folder"])
     approver_folder = folder / "approver"
@@ -891,8 +899,11 @@ def run_approver(store, ref, record, card, writer=None) -> dict:
         return {"stopped": False, "error": error}
     report.problems += _late_problems(store, ref, state, worktree, report, head)
     effective, reasons, exceptions = verification.gate(contract, report, approval)
-    verdict_file = approver_folder / "verdict.md"
-    text = verdict_file.read_text(encoding="utf-8-sig", errors="replace") if verdict_file.exists() else None
+    try:
+        text = (approver_folder / "verdict.md").read_text(encoding="utf-8-sig", errors="replace")
+    except OSError:
+        # The prose is optional: a missing or unreadable file must not hold back the verdict.
+        text = None
     published = approver_folder / VERDICT_NAME
     published.write_text(
         effective_verdict_text(text, verification.approval_verdict(approval), effective, reasons, exceptions),
@@ -1073,7 +1084,9 @@ def _step(store, ref, folder: Path, record, card, config_file, writer) -> int | 
             # No code to review, but the plan's checks still need evidence and a verdict.
             activity.append(store, ref, "Factory: no change to review, approver next.", "herdboard")
             return _approve(store, ref, folder, record, card, writer)
-        return _end(store, ref, folder, "done", "Factory: no change to review.", f"Factory of {ref} done", writer)
+        return _end(
+            store, ref, folder, "stopped", f"Factory stopped: {pre_policy_message(ref)}", f"Factory of {ref} stopped"
+        )
     if number:
         # The round's count is wait_round's per-lens count, stored with its round.
         counts = state.get("counts") or {}

@@ -254,7 +254,7 @@ def parse_contract(plan_text: str | None) -> Contract:
         raise _invalid(f"the block is larger than {MAX_CONTRACT_BYTES // 1024} KB")
     try:
         value = load_json(blocks[0])
-    except ValueError as error:
+    except (ValueError, RecursionError) as error:
         raise _invalid(f"it is not valid JSON: {error}") from error
     if not isinstance(value, dict):
         raise _invalid("the block must be one JSON object")
@@ -341,7 +341,8 @@ def _read_json(path: Path, limit: int, problems: list[str], digests: dict | None
         return None
     try:
         value = load_json(data.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError) as error:
+    except (UnicodeDecodeError, ValueError, RecursionError) as error:
+        # Deep nesting makes the decoder raise RecursionError: that file is invalid too.
         problems.append(f"{path.name} is not valid JSON: {error}")
         return None
     if not isinstance(value, dict):

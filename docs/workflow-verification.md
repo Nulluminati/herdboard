@@ -220,7 +220,7 @@ The reviewer writes them to `findings.json`. See [The findings file](factory-run
 
 ## Runs from before this policy
 
-A factory run that was active before this policy has no contract, so herdboard cannot approve it. It keeps the old no-change shortcut, but when it reaches the approver it stops with `Factory approver failed` and the restart command, `herdboard factory <id> --restart`. A start record without `verification` in its factory state is such a run. Every new run uses the policy, also on a card or worktree that had an old run.
+A factory run that was active before this policy has no contract, so herdboard cannot approve it. It stops at the approver, or at once when its branch has no change, with the restart command: `herdboard factory <id> --restart`. A start record without `verification` in its factory state is such a run. Every new run uses the policy, also on a card or worktree that had an old run.
 
 To move an old plan to the policy, plan the card again with `P`. The planner adds acceptance criteria and the contract. Then start the factory again.
 

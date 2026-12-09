@@ -778,15 +778,15 @@ class WorkerTests(FactoryTestCase):
         )
         self.assertEqual(self.store.show(self.card.ref).column, "Review")
 
-    def test_an_old_run_without_change_ends_without_reviews(self):
-        # A run started before the evidence policy keeps the old shortcut.
+    def test_an_old_run_without_change_stops_with_the_restart_command(self):
+        # A run started before the evidence policy has no contract, so it cannot end as done.
         self.drop_policy()
         self.git(self.worktree, "reset", "-q", "--hard", "HEAD~1")
-        self.assertEqual(self.wait(), 0, self.errors.getvalue())
-        self.assertIn("Factory: no change to review.", self.log())
+        self.assertEqual(self.wait(), 1)
+        self.assertIn(f"`herdboard factory {self.card.ref} --restart`", self.log()[-1])
         self.assertFalse(any(c[2].endswith("-approver") for c in self.calls("agent", "start")))
-        self.assertEqual(self.state()["status"], "done")
-        self.assertEqual(self.store.show(self.card.ref).column, "Review")
+        self.assertEqual(self.state()["status"], "stopped")
+        self.assertNotEqual(self.store.show(self.card.ref).column, "Review")
 
     def test_a_gone_builder_stops_the_run(self):
         self.fake.builder_status = ["working", None]
@@ -1024,6 +1024,25 @@ class GateTests(FactoryTestCase):
         self.fake.approval = approval("changes needed")
         message, text = self.finish()
         self.assertEqual(message, "Factory done: changes needed.")
+
+    def test_an_unreadable_verdict_md_does_not_stop_the_verdict(self):
+        self.write_evidence()
+
+        def folder_in_its_place():
+            path = self.folder / "approver" / "verdict.md"
+            path.unlink()
+            path.mkdir()
+
+        self.fake.on_approve = folder_in_its_place
+        message, text = self.finish()
+        self.assertEqual(message, "Factory done: approve.")
+        self.assertIn("(no verdict.md)", text)
+
+    def test_the_verdict_md_prose_is_kept_unchanged(self):
+        self.write_evidence()
+        self.fake.verdict = "    indented code\n\n## Acceptance\nMet.\n"
+        _, text = self.finish()
+        self.assertIn("\n\n    indented code\n\n## Acceptance\nMet.\n", text)
 
     def test_a_missing_verdict_md_is_named(self):
         self.write_evidence()

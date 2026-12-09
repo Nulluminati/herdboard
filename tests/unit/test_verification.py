@@ -621,6 +621,9 @@ class ApprovalFormatTests(unittest.TestCase):
             with self.subTest(words=words):
                 self.assertIn(words, " | ".join(self.problems(value)))
 
+    def test_deep_nesting_is_a_format_problem_not_a_crash(self):
+        self.assertIn("not valid JSON", " | ".join(self.problems("[" * 100000 + "]" * 100000)))
+
     def test_evidence_problems_are_not_format_problems(self):
         # An exception for a check that passed or failed depends on the builder's evidence: no repair fixes it.
         self.assertEqual(self.problems(approval(exceptions=[{"check": "unit", "reason": "x", "risk": "y"}])), [])
