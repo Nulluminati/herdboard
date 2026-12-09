@@ -442,8 +442,24 @@ class OpenPullRequestTestCase(PullRequestTestCase):
     def age_check(self, seconds):
         path = start.state_dir() / "starts.json"
         records = json.loads(path.read_text())
-        records[self.card.ref]["pr_checked"] -= seconds
+        for record in records.values():
+            record["pr_checked"] -= seconds
         path.write_text(json.dumps(records))
+
+    def second_open_pull_request(self):
+        """Another card with a started branch and an open pull request of its own."""
+        other = self.store.add(self.board, "Fix logout")
+        worktree = Path(self.starter.start(other.ref, agent="pi")["worktree_path"])
+        self.commit(worktree, "b.txt", "b\n", "feat: b")
+        self.gh.url = "https://github.com/acme/api/pull/8"
+        self.gh.existing = [self.gh.url]
+        self.merger.merge(other.ref, mode="pr")
+        self.gh.calls.clear()
+        return other
+
+    def fail_read(self, ref):
+        """Make the read of the card's pull request raise, as a `gh` timeout does."""
+        self.gh.failing = {merge.PR_URL.match(self.records()[ref]["pr_url"])["number"]}
 
 
 class PullRequestStateTests(OpenPullRequestTestCase):
@@ -533,6 +549,43 @@ class PullRequestStateTests(OpenPullRequestTestCase):
         merge.refresh_pr_states()
         record = self.records()[self.card.ref]
         self.assertEqual((record["pr_state"], record["pr_ci"]), ("open", "failed"))
+
+    def test_a_read_that_raises_keeps_the_state_and_waits_a_minute(self):
+        self.gh.ci = "FAILURE"
+        self.age_check(61)
+        merge.refresh_pr_states()
+        self.gh.ci = None
+        self.gh.state = "MERGED"
+        self.fail_read(self.card.ref)
+        self.age_check(61)
+        merge.refresh_pr_states()
+        record = self.records()[self.card.ref]
+        self.assertEqual((record["pr_state"], record["pr_ci"]), ("open", "failed"))
+        # The read that raised counts as the minute's read: the next poll waits.
+        merge.refresh_pr_states()
+        self.assertEqual(len(self.gh.calls), 2)
+        self.gh.failing = set()
+        self.age_check(61)
+        merge.refresh_pr_states()
+        self.assertEqual(len(self.gh.calls), 3)
+        self.assertEqual(self.records()[self.card.ref]["pr_state"], "merged")
+
+    def test_a_read_that_raises_does_not_stop_the_read_of_another_pull_request(self):
+        other = self.second_open_pull_request()
+        self.gh.ci = "FAILURE"
+        self.gh.comments = [("ana", "2026-12-01T10:05:00Z")]
+        # The record whose read raises is the one the poll reaches first, so the other one is
+        # only read when the failing record does not stop the loop.
+        failing = next(iter(self.records()))
+        good = other.ref if failing == self.card.ref else self.card.ref
+        self.fail_read(failing)
+        self.age_check(61)
+        merge.refresh_pr_states()
+        records = self.records()
+        self.assertEqual(len(self.gh.calls), 2)
+        self.assertEqual((records[good]["pr_ci"], records[good]["pr_new_comments"]), ("failed", 1))
+        self.assertEqual((records[failing]["pr_state"], records[failing]["pr_ci"]), ("open", None))
+        self.assertEqual(records[failing]["pr_checked"], records[good]["pr_checked"])
 
 
 def feedback_answer(comments=(), reviews=(), viewer="me", ci=None, private=True):

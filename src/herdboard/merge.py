@@ -395,9 +395,14 @@ def refresh_pr_states(now: float | None = None, store=None, config_file: Path | 
         ):
             continue
         try:
-            states[key] = (record["pr_url"], _read_pr(record))
+            feedback = _read_pr(record)
         except MergeError:
-            return
+            # A pull request that `gh` cannot read keeps what the board knew, like a failed
+            # answer does, and only its own read is skipped.
+            feedback = None
+        # The record counts as checked, so a read that raises waits for the next minute
+        # instead of holding every poll for the `gh` timeout.
+        states[key] = (record["pr_url"], feedback)
     if not states:
         return
     notices = {}

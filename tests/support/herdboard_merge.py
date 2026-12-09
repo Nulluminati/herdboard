@@ -100,6 +100,8 @@ class FakeGh:
         self.missing = False
         # A non-zero exit code for `api graphql`.
         self.graphql_fails = False
+        # The pull request numbers whose `api graphql` call raises, as a timeout does.
+        self.failing = set()
         self.viewer = "me"
         # The repository of the pull request is private, so the agent gets prompts by default.
         self.private = True
@@ -120,6 +122,10 @@ class FakeGh:
         if self.missing:
             raise merge.MergeError("gh is not installed", "gh_unavailable")
         self.calls.append(list(args))
+        if self.failing and args[:2] == ("api", "graphql") and "-F" in args:
+            number = args[args.index("-F") + 1].removeprefix("number=")
+            if number in self.failing:
+                raise merge.MergeError("gh failed: timed out", "pr_failed")
         if "--body-file" in args:
             self.bodies.append(Path(args[args.index("--body-file") + 1]).read_text())
         if args[:2] == ("pr", "list"):

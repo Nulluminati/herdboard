@@ -236,6 +236,8 @@ A failure logs `PR not opened: <reason>` and shows a notification.
 
 While a board is open, it reads each started card's open pull request at most once a minute, with one `gh api graphql` call. The start record keeps the head commit, the CI result (`pr_ci`) and the number of new review comments (`pr_new_comments`).
 
+A read that fails keeps the last values of that pull request, whether `gh` answers with an error or the call raises: a timeout, or no `gh` at all. The failed pull request does not stop the read of the others, and it waits for the next minute like a good read does.
+
 A new review comment is a conversation comment, an inline review comment, or a submitted review that requests changes or has a body. It counts only when it is newer than the commit time of the head commit, and its author is not the `gh` user. The card's agent uses the same `gh` user, so its own replies do not count. Your own review comments also do not count and do not prompt the agent: tell the agent yourself. Bot comments count. Draft (pending) reviews do not count.
 
 A push of a new commit resets the count. The count stays until that push, also after the agent replies to every comment and fixes none. A commit made before a comment and pushed after it keeps that comment new, and herdboard tells the agent about it again.
