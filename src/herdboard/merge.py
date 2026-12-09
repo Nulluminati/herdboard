@@ -107,7 +107,8 @@ def push_branch(worktree, branch, base) -> None:
 # The owner, repository name and number of a GitHub pull request URL.
 PR_URL = re.compile(r"^https://github\.com/(?P<owner>[^/]+)/(?P<repo>[^/]+)/pull/(?P<number>\d+)")
 # One query reads what the board shows of a card's pull request: its state, its head commit
-# with the CI rollup, and the comments and reviews that tell of new feedback.
+# with the CI rollup, and the comments and reviews that tell of new feedback. Every comment
+# window reads the newest items: a `first` window would hold the oldest and hide new feedback.
 PR_QUERY = """
 query($owner: String!, $name: String!, $number: Int!) {
   viewer { login }
@@ -121,7 +122,7 @@ query($owner: String!, $name: String!, $number: Int!) {
       reviews(last: 100) {
         nodes {
           author { login } state submittedAt body
-          comments(first: 100) { nodes { author { login } createdAt } }
+          comments(last: 100) { nodes { author { login } createdAt } }
         }
       }
     }
@@ -193,11 +194,12 @@ def read_pr_feedback(answer: dict) -> dict:
         login = (item.get("author") or {}).get("login")
         return login != viewer and created(item) is not None and created(item) > since
 
-    def full(nodes, edge) -> bool:
-        # A window of 100 whose item at its open end is new: GitHub may have more new ones.
-        return len(nodes) >= 100 and created(nodes[edge]) is not None and created(nodes[edge]) > since
+    def full(nodes) -> bool:
+        # Every comment window of the query reads the newest items, so index 0 is its open
+        # end: a full window whose oldest item is new may hide more new ones.
+        return len(nodes) >= 100 and created(nodes[0]) is not None and created(nodes[0]) > since
 
-    more = full(pull["comments"]["nodes"], 0) or full(pull["reviews"]["nodes"], 0)
+    more = full(pull["comments"]["nodes"]) or full(pull["reviews"]["nodes"])
     items = list(pull["comments"]["nodes"])
     for review in pull["reviews"]["nodes"]:
         if review.get("state") == "PENDING":
@@ -206,7 +208,7 @@ def read_pr_feedback(answer: dict) -> dict:
         if review.get("state") == "CHANGES_REQUESTED" or review.get("body"):
             items.append(review)
         items += review["comments"]["nodes"]
-        more = more or full(review["comments"]["nodes"], -1)
+        more = more or full(review["comments"]["nodes"])
     new_times = [created(item) for item in items if new(item)]
     return {
         "state": pull["state"].lower(),

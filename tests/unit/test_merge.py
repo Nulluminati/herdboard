@@ -689,6 +689,22 @@ class PullRequestFeedbackReadTests(unittest.TestCase):
         inline = [("bo", "2026-12-01T11:00:00Z")] * 100
         reviews = [review("bo", "COMMENTED", "", inline)]
         self.assertTrue(merge.read_pr_feedback(feedback_answer(reviews=reviews))["more"])
+        inline = [("bo", "2026-12-01T09:00:00Z")] + inline[1:]
+        reviews = [review("bo", "COMMENTED", "", inline)]
+        self.assertFalse(merge.read_pr_feedback(feedback_answer(reviews=reviews))["more"])
+
+    def test_the_inline_window_holds_the_newest_comments_of_a_review(self):
+        # A connection is ordered oldest first, so `comments(last: 100)` answers a review
+        # with 105 inline comments with the newest 100: 95 old ones and 5 new ones.
+        inline = [("bo", "2026-12-01T09:00:00Z")] * 95 + [("bo", "2026-12-01T11:00:00Z")] * 5
+        result = merge.read_pr_feedback(feedback_answer(reviews=[review("bo", "COMMENTED", "", inline)]))
+        self.assertEqual((result["new_comments"], result["more"]), (5, False))
+
+    def test_the_query_reads_every_window_from_its_newest_end(self):
+        # `comments(first: 100)` would answer with the oldest comments, and a new one after
+        # that window is then never told. Every window of the query uses `last`.
+        self.assertNotIn("comments(first:", merge.PR_QUERY)
+        self.assertEqual(merge.PR_QUERY.count("comments(last: 100)"), 2)
 
     def test_an_answer_without_a_pull_request_is_an_error(self):
         with self.assertRaises((KeyError, TypeError, ValueError)):
