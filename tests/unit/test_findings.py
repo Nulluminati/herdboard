@@ -72,6 +72,18 @@ class ParseTests(unittest.TestCase):
     def test_deep_nesting_is_a_problem_not_a_crash(self):
         found = self.problems("[" * 100000 + "]" * 100000)
         self.assertTrue(any("not valid JSON" in entry for entry in found), found)
+        self.assertTrue(any("nests deeper than" in entry for entry in found), found)
+
+    def test_a_value_that_nests_too_deeply_is_a_problem_not_a_crash(self):
+        # The guard, not the decoder, must name the problem: newer Python decodes deep nesting without
+        # a RecursionError, and the problem message shows the value.
+        deep = "[" * 100000 + "]" * 100000
+        text = (
+            '{"version": 1, "problems": [{"severity": "high", "path": "src/a.py", "line": '
+            + deep
+            + ', "problem": "It fails.", "fix": "Check it."}], "questions": [], "limits": []}'
+        )
+        self.assertTrue(any("nests deeper than" in entry for entry in self.problems(text)))
 
     def test_an_unknown_key_is_named_with_its_control_characters_escaped(self):
         found = self.problems(json.dumps(changed(**{"a\u0000b\nc": 1})))

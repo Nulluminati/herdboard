@@ -125,7 +125,8 @@ def parse(text: str) -> Findings:
     try:
         value = load_json(text)
     except (ValueError, RecursionError) as error:
-        # Deep nesting makes the decoder raise RecursionError: that file is invalid too.
+        # `load_json` refuses deep nesting before the decoder sees it: no RecursionError reaches here. A
+        # decoder that still recurses makes the file invalid too.
         raise FindingsError([f"{NAME} is not valid JSON: {error}."]) from None
     if not isinstance(value, dict):
         raise FindingsError([f"{NAME} must be one JSON object."])

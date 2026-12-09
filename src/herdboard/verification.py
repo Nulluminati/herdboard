@@ -33,6 +33,10 @@ EVIDENCE_KINDS = ("command_output", "transcript", "screenshot", "file", "measure
 CHECK_FIELDS = ("id", "criteria", "action", "expected", "surface", "evidence_kind", "isolation", "cleanup")
 MAX_PLAN_BYTES = 1024 * 1024
 MAX_CONTRACT_BYTES = 64 * 1024
+# No plan, findings or approval file nests deeper than a few levels. A deeper text is refused before the
+# decoder sees it, because the decoder's limit is not the same on every Python: 3.14 decodes 100000 nested
+# arrays, and the message that shows such a value raises RecursionError from repr.
+MAX_NESTING = 100
 # A status of a worktree with many untracked files needs seconds, and a hung git must not hold the factory.
 GIT_TIMEOUT = 30
 # A plain identifier, such as AC1 or unit-tests.
@@ -64,8 +68,34 @@ def _canonical(value) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
 
+def _nests_deeper_than(text: str, limit: int) -> bool:
+    """True if an array or an object opens more than `limit` levels. Brackets in a string do not count."""
+    depth = 0
+    in_string = False
+    escaped = False
+    for char in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+        elif char in "[{":
+            depth += 1
+            if depth > limit:
+                return True
+        elif char in "]}":
+            depth -= 1
+    return False
+
+
 def load_json(text: str):
-    """JSON that rejects a key given twice, so two values cannot hide one another."""
+    """JSON that rejects a key given twice, so two values cannot hide one another, and nesting past `MAX_NESTING`."""
+    if _nests_deeper_than(text, MAX_NESTING):
+        raise ValueError(f"it nests deeper than {MAX_NESTING} levels")
 
     def pairs(items):
         found = {}
@@ -342,7 +372,8 @@ def _read_json(path: Path, limit: int, problems: list[str], digests: dict | None
     try:
         value = load_json(data.decode("utf-8"))
     except (UnicodeDecodeError, ValueError, RecursionError) as error:
-        # Deep nesting makes the decoder raise RecursionError: that file is invalid too.
+        # `load_json` refuses deep nesting before the decoder sees it: no RecursionError reaches here. A
+        # decoder that still recurses makes the file invalid too.
         problems.append(f"{path.name} is not valid JSON: {error}")
         return None
     if not isinstance(value, dict):

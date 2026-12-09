@@ -588,6 +588,24 @@ class GateTests(EvidenceTestCase):
         self.assertEqual(verification.approval_verdict(path), "unknown")
 
 
+class LoadJsonTests(unittest.TestCase):
+    """JSON text from an agent is data. A nesting limit is a problem, never a crash."""
+
+    def test_a_key_given_twice_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "duplicate key 'a'"):
+            verification.load_json('{"a": 1, "a": 2}')
+
+    def test_deep_nesting_is_refused(self):
+        for text in ("[" * 100000 + "]" * 100000, '{"a":' * 100000 + "1" + "}" * 100000):
+            with self.subTest(start=text[:3]):
+                with self.assertRaisesRegex(ValueError, "nests deeper than"):
+                    verification.load_json(text)
+
+    def test_brackets_in_a_string_are_not_nesting(self):
+        value = {"text": '[[[{{"', "list": [[[]]]}
+        self.assertEqual(verification.load_json(json.dumps(value)), value)
+
+
 class ApprovalFormatTests(unittest.TestCase):
     """The format problems of approval.json: the approver can fix them, so they get a repair prompt."""
 
@@ -622,7 +640,9 @@ class ApprovalFormatTests(unittest.TestCase):
                 self.assertIn(words, " | ".join(self.problems(value)))
 
     def test_deep_nesting_is_a_format_problem_not_a_crash(self):
-        self.assertIn("not valid JSON", " | ".join(self.problems("[" * 100000 + "]" * 100000)))
+        found = " | ".join(self.problems("[" * 100000 + "]" * 100000))
+        self.assertIn("not valid JSON", found)
+        self.assertIn("nests deeper than", found)
 
     def test_evidence_problems_are_not_format_problems(self):
         # An exception for a check that passed or failed depends on the builder's evidence: no repair fixes it.
