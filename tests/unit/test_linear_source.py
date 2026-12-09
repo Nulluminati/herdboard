@@ -1,5 +1,6 @@
 import json
 import os
+import tempfile
 import unittest
 from datetime import UTC, datetime
 from pathlib import Path
@@ -333,6 +334,20 @@ class PinnedSourceTests(LinearEnvTestCase):
         with self.assertRaisesRegex(LinearError, "connection"):
             self.source(offline=True).search("issue")
         self.assertEqual(self.requests("SearchIssues"), [])
+
+
+class CacheWriteTests(unittest.TestCase):
+    def test_a_failed_write_whose_temporary_file_is_gone_reports_failure(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "cache.json"
+
+            def lose_the_file(source, target):
+                os.unlink(source)
+                raise OSError("disk gone")
+
+            with mock.patch.object(linear_source.os, "replace", side_effect=lose_the_file):
+                self.assertFalse(linear_source._write_json(path, {"a": 1}))
+            self.assertEqual(os.listdir(folder), [])
 
 
 class CardTests(unittest.TestCase):
