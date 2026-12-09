@@ -8,7 +8,7 @@ from herdboard.board import CardMenuScreen, PromoteScreen, StateScreen
 from herdboard.linear_links import LabelLink, ProjectLink
 from herdboard.linear_source import state_dir
 from support import linear_data
-from support.herdboard_board import SIZE, settle
+from support.herdboard_board import SIZE, settle, wait_until
 from support.herdboard_linear_write_board import LinearWriteBoardCase
 from support.herdboard_mouse import content_offset
 from support.herdboard_store import render_markdown
@@ -31,19 +31,12 @@ class PromoteBoardCase(LinearWriteBoardCase):
     def card(self, app, title):
         return next(c for d in app.columns for c in d.cards if title in c.title and c.source == "todo")
 
-    async def wait_for(self, pilot, predicate, what):
-        for _ in range(100):
-            await pilot.pause(0.05)
-            if predicate():
-                return
-        self.fail(f"Timed out: {what}")
-
     async def open_form(self, pilot, title="Renovate"):
         self.select(pilot.app, self.card(pilot.app, title).ref)
         await pilot.press("T")
-        await self.wait_for(pilot, lambda: isinstance(pilot.app.screen, PromoteScreen), "the form opens")
+        await wait_until(pilot, lambda: isinstance(pilot.app.screen, PromoteScreen), "the form opens")
         screen = pilot.app.screen
-        await self.wait_for(pilot, lambda: screen.teams is not None or screen.failed, "teams load")
+        await wait_until(pilot, lambda: screen.teams is not None or screen.failed, "teams load")
         return screen
 
     async def choose(self, pilot, selector, index):
@@ -57,7 +50,7 @@ class PromoteBoardCase(LinearWriteBoardCase):
         screen = pilot.app.screen
         index = [team["key"] for team in screen.teams].index(key)
         await self.choose(pilot, "#promote-teams", index)
-        await self.wait_for(pilot, lambda: screen.projects is not None or screen.failed, "projects load")
+        await wait_until(pilot, lambda: screen.projects is not None or screen.failed, "projects load")
 
     async def choose_project(self, pilot, project_id):
         screen = pilot.app.screen
@@ -88,11 +81,11 @@ class FormTests(PromoteBoardCase):
             await pilot.press("escape")
             await pilot.pause()
             app.open_card_menu(self.card(app, "Renovate"))
-            await self.wait_for(pilot, lambda: isinstance(app.screen, CardMenuScreen), "the menu opens")
+            await wait_until(pilot, lambda: isinstance(app.screen, CardMenuScreen), "the menu opens")
             menu = app.screen.query_one("#card-menu", OptionList)
             menu.highlighted = prompts(menu).index("T  Promote to Linear")
             await pilot.press("enter")
-            await self.wait_for(pilot, lambda: isinstance(app.screen, PromoteScreen), "the form opens")
+            await wait_until(pilot, lambda: isinstance(app.screen, PromoteScreen), "the form opens")
 
     async def test_nothing_starts_selected_and_promote_needs_both_choices(self):
         app = self.make_linear_app()
@@ -180,7 +173,7 @@ class FormTests(PromoteBoardCase):
             screen = await self.open_form(pilot)
             teams = screen.query_one("#promote-teams", OptionList)
             await pilot.click(teams, offset=content_offset(teams, 1, 1))
-            await self.wait_for(pilot, lambda: screen.projects is not None, "projects load")
+            await wait_until(pilot, lambda: screen.projects is not None, "projects load")
             self.assertEqual(screen.team["key"], "OPS")
             projects = screen.query_one("#promote-projects", OptionList)
             await pilot.click(projects, offset=content_offset(projects, 1, 0))
@@ -426,7 +419,7 @@ class StateChoiceTests(PromoteBoardCase):
         await self.choose_team(pilot, "ENG")
         await self.choose_project(pilot, None)
         await pilot.press("ctrl+s")
-        await self.wait_for(pilot, lambda: isinstance(pilot.app.screen, StateScreen), "the state dialog")
+        await wait_until(pilot, lambda: isinstance(pilot.app.screen, StateScreen), "the state dialog")
         return pilot.app.screen
 
     async def test_escape_in_the_state_dialog_cancels_the_promotion(self):

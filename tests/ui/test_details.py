@@ -3,6 +3,7 @@
 import unittest
 
 from herdboard import activity
+from support.herdboard_board import wait_until
 from support.herdboard_details import StoreCase
 
 
@@ -26,8 +27,7 @@ class DetailsAppTests(StoreCase, unittest.IsolatedAsyncioTestCase):
             self.assertIn(f"no start record for {ref}", shown)
             self.assertIn("no log entries", shown)
             activity.append(self.store, ref, "Moved to Review.", "claude")
-            await pilot.pause(0.2)
-            self.assertIn("Moved to Review.", str(box.render()))
+            await wait_until(pilot, lambda: "Moved to Review." in str(box.render()), "the redraw after the log entry")
 
 
 if __name__ == "__main__":

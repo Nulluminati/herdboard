@@ -1,5 +1,6 @@
 from herdboard.board import StateScreen
 from support import linear_data
+from support.herdboard_board import wait_until
 from support.herdboard_linear_board import LinearBoardCase
 
 
@@ -15,8 +16,5 @@ class LinearWriteBoardCase(LinearBoardCase):
         return next(d.name for d in app.columns for c in d.cards if c.ref == ref)
 
     async def wait_for_dialog(self, pilot):
-        for _ in range(100):
-            await pilot.pause(0.05)
-            if isinstance(pilot.app.screen, StateScreen):
-                return pilot.app.screen
-        self.fail("The state dialog did not open")
+        await wait_until(pilot, lambda: isinstance(pilot.app.screen, StateScreen), "the state dialog")
+        return pilot.app.screen

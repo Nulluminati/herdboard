@@ -13,7 +13,7 @@ from herdboard.config import Config
 from herdboard.identity import RepoIdentity
 from herdboard.model import ConflictError, HerdboardError, IoError, NotFoundError
 from herdboard.store import Store
-from support.herdboard_board import SIZE, BoardTestCase, fill, settle
+from support.herdboard_board import SIZE, BoardTestCase, fill, settle, wait_until
 from support.herdboard_start import FakeHerdr
 from support.paths import ROOT
 
@@ -860,11 +860,7 @@ class ReloadTests(BoardTestCase):
         async with app.run_test(size=SIZE) as pilot:
             await pilot.pause()
             self.change_externally(a)
-            for _ in range(100):
-                await pilot.pause(0.05)
-                if any("external" in c for c in self.cards(app)):
-                    break
-            self.assertTrue(any("external" in c for c in self.cards(app)))
+            await wait_until(pilot, lambda: any("external" in c for c in self.cards(app)), "the timer reload")
 
     async def test_timer_reloads_an_outside_edit_of_one_card(self):
         a = self.store.add(self.repo_path, "a", "Backlog")
@@ -874,11 +870,7 @@ class ReloadTests(BoardTestCase):
             board_toml = (self.repo_path / "board.toml").read_bytes()
             Store(self.config).edit(a.ref, title="renamed outside")
             self.assertEqual((self.repo_path / "board.toml").read_bytes(), board_toml)
-            for _ in range(100):
-                await pilot.pause(0.05)
-                if any("renamed outside" in c for c in self.cards(app)):
-                    break
-            self.assertTrue(any("renamed outside" in c for c in self.cards(app)))
+            await wait_until(pilot, lambda: any("renamed outside" in c for c in self.cards(app)), "the timer reload")
 
     async def test_manual_reload(self):
         app = self.make_app()
@@ -1342,11 +1334,7 @@ class InitAssistTests(BoardTestCase):
         async with app.run_test(size=(140, 30)) as pilot:
             await pilot.pause()
             await pilot.press("i")
-            for _ in range(20):
-                await pilot.pause(0.05)
-                if app.view == "repo":
-                    break
-            self.assertEqual(app.view, "repo")
+            await wait_until(pilot, lambda: app.view == "repo", "the repository board")
             board = self.store.board_for_repo(self.web)
             self.assertIsNotNone(board)
             self.assertEqual(app.repo_board, board)

@@ -18,7 +18,7 @@ from herdboard.board import (
 from herdboard.config import Config
 from herdboard.pr_reviews import Page
 from herdboard.store import Store
-from support.herdboard_board import PilotTestCase
+from support.herdboard_board import PilotTestCase, wait_until
 from support.herdboard_store import write_board
 
 
@@ -224,9 +224,9 @@ class NotesTabTests(PilotTestCase):
             screen = await self.open_notes(app, pilot)
             screen.autosave_seconds = 0.05
             await pilot.press("e", "h", "i")
-            await pilot.pause(0.3)
+            note = self.note("acme-api")
+            await wait_until(pilot, lambda: note.exists() and note.read_text() == "hi", "the autosave")
             self.assertTrue(screen.editing)
-            self.assertEqual(self.note("acme-api").read_text(), "hi")
 
     async def test_ctrl_s_saves_and_keeps_editing(self):
         app = self.app()

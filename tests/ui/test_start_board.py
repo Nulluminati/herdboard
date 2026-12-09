@@ -1,6 +1,5 @@
 """Start actions run through a thread worker, not the event loop."""
 
-import asyncio
 import json
 import os
 import subprocess
@@ -18,7 +17,7 @@ from herdboard.identity import RepoIdentity
 from herdboard.model import HerdboardError
 from herdboard.start import StartError
 from herdboard.store import Store
-from support.herdboard_board import PilotTestCase
+from support.herdboard_board import PilotTestCase, wait_until
 from support.herdboard_verification import plan as verified_plan
 
 
@@ -1509,14 +1508,6 @@ class ParallelBoardTests(PilotTestCase):
         card = next(card for column in app.columns for card in column.cards if card.ref == ref)
         self.assertTrue(app.select_card(card))
 
-    async def until(self, pilot, check):
-        for _ in range(200):
-            await pilot.pause()
-            if check():
-                return
-            await asyncio.sleep(0.01)
-        self.fail("condition not met")
-
     def column(self, ref):
         return self.store.show(ref).column
 
@@ -1536,7 +1527,7 @@ class ParallelBoardTests(PilotTestCase):
             app._start_card(self.a.ref, None)
             self.select(app, self.b.ref)
             app.action_move(1)
-            await self.until(pilot, lambda: self.column(self.b.ref) != "Backlog")
+            await wait_until(pilot, lambda: self.column(self.b.ref) != "Backlog", "the start to move the card")
             self.assertFalse([n for n in self.notices if n.startswith("Busy")])
             await self.finish(pilot)
 
@@ -1569,9 +1560,9 @@ class ParallelBoardTests(PilotTestCase):
             app._start_card(self.a.ref, None)
             app._start_card(self.b.ref, None)
             self.release[self.b.ref].set()
-            await self.until(pilot, lambda: any(f"w-{self.b.ref}" in n for n in self.notices))
+            await wait_until(pilot, lambda: any(f"w-{self.b.ref}" in n for n in self.notices), "the second start")
             self.release[self.a.ref].set()
-            await self.until(pilot, lambda: any(f"w-{self.a.ref}" in n for n in self.notices))
+            await wait_until(pilot, lambda: any(f"w-{self.a.ref}" in n for n in self.notices), "the first start")
             await self.finish(pilot)
             self.assertFalse(app.starting)
         self.assertFalse([n for n in self.notices if n.startswith("Busy")])
@@ -1582,7 +1573,11 @@ class ParallelBoardTests(PilotTestCase):
             await pilot.pause()
             app._start_card(self.a.ref, None)
             app._start_write(lambda: self.store.add(self.path, "Added meanwhile"))
-            await self.until(pilot, lambda: "Added meanwhile" in [c.title for c in self.store.list_cards([self.path])])
+            await wait_until(
+                pilot,
+                lambda: "Added meanwhile" in [c.title for c in self.store.list_cards([self.path])],
+                "the added card",
+            )
             self.assertFalse([n for n in self.notices if n.startswith("Busy")])
             await self.finish(pilot)
 
@@ -1595,7 +1590,7 @@ class ParallelBoardTests(PilotTestCase):
             await pilot.pause()
             app._start_card(self.b.ref, None)
             app._plan(self.a.ref, "claude", None, None)
-            await self.until(pilot, lambda: isinstance(app.screen, TargetScreen))
+            await wait_until(pilot, lambda: isinstance(app.screen, TargetScreen), "the target dialog")
             self.assertEqual(app.screen.ref, self.a.ref)
             await pilot.press("escape")
             await self.finish(pilot)
@@ -1605,7 +1600,7 @@ class ParallelBoardTests(PilotTestCase):
         async with app.run_test() as pilot:
             await pilot.pause()
             app._start_card(self.a.ref, None)
-            await self.until(pilot, lambda: "busy: starting" in self.card_text(app, self.a.ref))
+            await wait_until(pilot, lambda: "busy: starting" in self.card_text(app, self.a.ref), "the busy card")
             self.assertNotIn("busy", self.card_text(app, self.b.ref))
             await self.finish(pilot)
             self.assertNotIn("busy", self.card_text(app, self.a.ref))

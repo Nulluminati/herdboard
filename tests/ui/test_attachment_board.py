@@ -10,19 +10,21 @@ from textual.widgets import Markdown, OptionList
 from herdboard import attachments, board
 from herdboard.board import AttachmentChoiceScreen, AttachmentScreen, DetailScreen
 from support.herdboard_attachment_board import fake_opener
-from support.herdboard_board import BoardTestCase, settle
+from support.herdboard_board import BoardTestCase, settle, wait_until
 
 SIZE = (120, 40)
 
 
 async def wait_for_notice(pilot, start):
-    """The notices that arrive after the opener thread ends."""
-    for _ in range(100):
-        await pilot.pause(0.01)
-        messages = [n.message for n in pilot.app._notifications]
-        if any(m.startswith(start) for m in messages):
-            return messages
-    return [n.message for n in pilot.app._notifications]
+    """The notices, once one that starts with `start` arrives from the opener thread."""
+
+    def messages():
+        return [n.message for n in pilot.app._notifications]
+
+    await wait_until(
+        pilot, lambda: any(m.startswith(start) for m in messages()), f"a notice that starts with {start!r}"
+    )
+    return messages()
 
 
 class AttachmentDetailTests(BoardTestCase):

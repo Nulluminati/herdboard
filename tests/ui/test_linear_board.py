@@ -9,7 +9,7 @@ from herdboard import board
 from herdboard.board import AttachmentChoiceScreen, DetailScreen
 from herdboard.linear_links import ProjectLink
 from support.herdboard_attachment_board import fake_opener
-from support.herdboard_board import SIZE, fill, settle
+from support.herdboard_board import SIZE, fill, settle, wait_until
 from support.herdboard_linear_board import LinearBoardCase
 from support.herdboard_linear_source import DEAD
 from support.linear_data import PR_URL, attachment
@@ -319,10 +319,9 @@ class LinearBoardTests(LinearBoardCase):
         async with app.run_test(size=SIZE) as pilot:
             await settle(pilot)
             first = len(self.requests("ProjectIssues"))
-            await pilot.pause(0.5)
+            await wait_until(pilot, lambda: len(self.requests("ProjectIssues")) > first, "the interval fetch")
             await settle(pilot)
             second = len(self.requests("ProjectIssues"))
-            self.assertGreater(second, first)
             await pilot.press("r")
             await settle(pilot)
             self.assertGreater(len(self.requests("ProjectIssues")), second)
