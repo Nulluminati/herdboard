@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -23,23 +22,17 @@ import traceback
 from dataclasses import replace
 from pathlib import Path
 
-from . import activity, attachments, verification
+from . import activity, attachments, findings, verification
 from . import start as start_module
 from .agent_review import (
-    BOM,
     REVIEW_COMMAND_RULES,
     REVIEWERS,
-    FindingBullets,
+    OutputWatch,
     _reviewer_status,
     capture_change,
-    close_open_fence,
-    is_section_heading,
     launch_reviewer,
-    open_fence,
-    opens_heading,
     read_change,
     request_text,
-    unfenced_lines,
     write_change,
 )
 from .config import LENSES, FactoryRun, Role
@@ -51,6 +44,9 @@ from .start import REVIEW_COLUMN, _lock, _read, _write, find_record, herdr, safe
 from .start import notify as _notify
 
 POLL_SECONDS = 5
+# The version of a round's `findings.json`: {"version": 1, "lenses": {"<lens>": {"reviewer": "<kind>",
+# "findings": {...}} or {"reviewer": "<kind>", "failed": "<reason>"}}}.
+ROUND_VERSION = 1
 # A lens reviewer that takes longer than this fails; the round goes on without it.
 REVIEW_TIMEOUT_SECONDS = 30 * 60
 # The worker stops when the builder does not move the card to Review in this time.
@@ -58,9 +54,6 @@ BUILDER_TIMEOUT_SECONDS = 8 * 60 * 60
 VERDICT_NAME = "factory-verdict.md"
 # The statuses of a factory run that still runs.
 ACTIVE = ("building", "reviewing", "fixing", "approving")
-# A section note for a lens whose findings leave a code fence open: the merged file closes it, so the
-# lens's text below the fence sits inside a code block there, while it still counts as findings.
-OPEN_FENCE_NOTE = "This lens left a code fence open: its text below is inside that fence."
 LENS_FOCUS = {
     "security": "Review this change for security problems only: injection, authentication and authorization, "
     "secrets, unsafe file and shell use, and sandbox escapes.",
@@ -71,24 +64,12 @@ LENS_FOCUS = {
     "code": "Review this change for code problems only: bugs, missing tests, readability, and how well it "
     "matches the style of the surrounding code.",
 }
-LENSES_LINE = re.compile(r"^\s*(?:[-*]\s*)?Review lenses:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
 
 
 class FactoryError(HerdboardError):
     def __init__(self, message, code):
         super().__init__(message)
         self.code = code
-
-
-def parse_lenses(plan_text: str | None) -> tuple[str, ...]:
-    """The lenses that the plan's `Review lenses:` line names. All lenses when it names none."""
-    found = LENSES_LINE.search(plan_text or "")
-    if found:
-        names = {name.strip().strip("`.").casefold() for name in found.group(1).split(",")}
-        chosen = tuple(lens for lens in LENSES if lens in names)
-        if chosen:
-            return chosen
-    return LENSES
 
 
 def default_run(config, builder=None, model=None, thinking=None) -> FactoryRun:
@@ -143,29 +124,6 @@ def lens_kind(config, lens: str, run: FactoryRun | None = None) -> tuple[str, st
 
 def approver_kind(config, builder: str) -> str:
     return config.factory_approver or REVIEWERS[builder]
-
-
-def _section(text: str, heading: str) -> list[str]:
-    """The findings under a `heading`, up to the next heading: its list items at the list's level.
-
-    A line in a fenced code block, a "- None." line and a nested detail line are not findings."""
-    lines, inside, bullets = [], False, FindingBullets()
-    for line in unfenced_lines(text):
-        if is_section_heading(line):
-            inside, bullets = opens_heading(line, heading), FindingBullets()
-            continue
-        if inside and bullets.is_finding(line):
-            lines.append(line)
-    return lines
-
-
-def count_confirmed(findings_text: str) -> int:
-    """The findings under `## Confirmed problems`. Risks and questions do not count."""
-    return len(_section(findings_text, "Confirmed problems"))
-
-
-def count_questions(findings_text: str) -> int:
-    return len(_section(findings_text, "Risks and questions"))
 
 
 # The factory state, in the card's start record under "factory".
@@ -370,7 +328,7 @@ def history_text(folder: Path, done: int) -> str:
     for number in range(1, done + 1):
         round_folder = folder / f"round-{number}"
         lines.append(
-            f"- Round {number}: findings `{round_folder / 'findings.md'}`, answers `{round_folder / 'responses.md'}`"
+            f"- Round {number}: findings `{round_folder / findings.NAME}`, answers `{round_folder / 'responses.md'}`"
         )
     lines += [
         "",
@@ -379,6 +337,14 @@ def history_text(folder: Path, done: int) -> str:
         "then give the evidence. Check the evidence that an answer cites before you accept it.",
     ]
     return "\n".join(lines)
+
+
+def run_lenses(run: FactoryRun, state: dict) -> tuple[str, ...]:
+    """The lenses of a round: the preset's, else the frozen contract's `lenses`, else every lens."""
+    if run.lenses_on is not None:
+        return tuple(run.lenses_on)
+    chosen = (state.get("contract") or {}).get("lenses")
+    return tuple(chosen) if chosen else LENSES
 
 
 def run_round(store, ref, record, card, number: int) -> dict:
@@ -390,7 +356,7 @@ def run_round(store, ref, record, card, number: int) -> dict:
     base = record.get("base") or "@{upstream}"
     untracked, head = capture_change(worktree, base, round_folder)
     run = record_run(store.config, record)
-    lenses = run.lenses_on if run.lenses_on is not None else parse_lenses(attachments.plan_text(store.config, ref))
+    lenses = run_lenses(run, state)
     files = attachments.listing(store.config, ref)
     history = history_text(folder, number - 1)
     reviewers, split_from, direction = [], record["pane_id"], "right"
@@ -445,16 +411,25 @@ def run_round(store, ref, record, card, number: int) -> dict:
 
 
 def wait_round(ref, state_folder: Path, review: dict, store=None) -> dict:
-    """Wait for every lens's findings, close the reviewer panes, and write the round's `findings.md`.
+    """Wait for every lens's findings, close the reviewer panes, and write the round's `findings.json`.
 
-    A lens that fails gets a section that says so; it does not stop the round. Returns the counts,
-    or True in "stopped" when the run must stop, with the reason in "reason" when it is not the user's stop.
-    With `store`, the card's end (finished, gone, worktree removed) stops the run too."""
+    A lens that fails, also after its repair prompt, is marked failed in the round file; it does not stop the
+    round. Returns the counts, or True in "stopped" when the run must stop, with the reason in "reason" when it
+    is not the user's stop. With `store`, the card's end (finished, gone, worktree removed) stops the run too."""
     round_folder, reviewers = review["folder"], review["reviewers"]
     deadline = time.monotonic() + REVIEW_TIMEOUT_SECONDS
     failures = {entry["lens"]: entry["error"] for entry in reviewers if "error" in entry}
-    pending = {entry["lens"]: entry for entry in reviewers if "error" not in entry}
-    seen = set()
+    pending = {
+        entry["lens"]: OutputWatch(
+            entry["pane_id"],
+            round_folder / entry["lens"] / findings.NAME,
+            findings.problems_of,
+            f"{entry['kind']} reviewer",
+        )
+        for entry in reviewers
+        if "error" not in entry
+    }
+    kinds = {entry["lens"]: entry["kind"] for entry in reviewers}
     while True:
         stopped = _cancelled(store, ref, state_folder)
         if stopped is not None:
@@ -462,42 +437,41 @@ def wait_round(ref, state_folder: Path, review: dict, store=None) -> dict:
             return stopped
         if not pending:
             break
-        for lens, entry in list(pending.items()):
-            findings = round_folder / lens / "findings.md"
-            status = _reviewer_status(entry["pane_id"])
-            # Herdr can take a moment to detect a new agent, so only a reviewer that was seen can stop.
-            if status is not None:
-                seen.add(lens)
-            if findings.exists() and status in (None, "idle", "done"):
+        for lens, watch in list(pending.items()):
+            result = watch.poll()
+            if result is True:
                 del pending[lens]
-            elif lens in seen and status is None:
-                failures[lens] = f"The {entry['kind']} reviewer stopped before it wrote its findings."
+            elif result:
+                failures[lens] = result
                 del pending[lens]
         if pending and time.monotonic() >= deadline:
-            for lens, entry in pending.items():
-                # A lens that wrote its findings is used, as it is when its pane vanished before the deadline.
-                if not (round_folder / lens / "findings.md").exists():
+            for lens, watch in pending.items():
+                # A lens that wrote valid findings is used, as it is when its pane vanished before the deadline.
+                if findings.problems_of(watch.path):
                     failures[lens] = (
-                        f"The {entry['kind']} reviewer did not finish in {REVIEW_TIMEOUT_SECONDS // 60} minutes."
+                        f"The {kinds[lens]} reviewer did not finish in {REVIEW_TIMEOUT_SECONDS // 60} minutes"
                     )
             pending = {}
         if pending:
             time.sleep(POLL_SECONDS)
     _close([entry["pane_id"] for entry in reviewers])
     update(ref, state_folder, panes=[])
-    sections, counts = [], {}
+    lenses, counts = {}, {}
     for entry in reviewers:
         lens = entry["lens"]
-        if lens in failures:
-            sections += [f"# {lens}", "", f"This lens failed: {failures[lens]}", ""]
-            continue
-        text = (round_folder / lens / "findings.md").read_text(encoding="utf-8-sig", errors="replace").strip()
-        counts[lens] = (count_confirmed(text), count_questions(text))
-        # Each section ends with its fences balanced, so a lens's open fence cannot hide the next lens.
-        # The close fences the lens's own tail, so the note tells the builder that the tail counts.
-        note = [OPEN_FENCE_NOTE, ""] if open_fence(text) else []
-        sections += [f"# {lens} ({entry['kind']})", "", *note, close_open_fence(text), ""]
-    (round_folder / "findings.md").write_text("\n".join(sections), encoding="utf-8")
+        if lens not in failures:
+            try:
+                found = findings.load(round_folder / lens / findings.NAME)
+            except findings.FindingsError as error:
+                failures[lens] = f"The {entry['kind']} reviewer's {findings.NAME} changed after it was checked: {error}"
+            else:
+                counts[lens] = (found.confirmed, len(found.questions))
+                lenses[lens] = {"reviewer": entry["kind"], "findings": found.to_dict()}
+                continue
+        lenses[lens] = {"reviewer": entry["kind"], "failed": failures[lens]}
+    (round_folder / findings.NAME).write_text(
+        json.dumps({"version": ROUND_VERSION, "lenses": lenses}, indent=2) + "\n", encoding="utf-8"
+    )
     return {
         "stopped": False,
         "counts": counts,
@@ -505,6 +479,15 @@ def wait_round(ref, state_folder: Path, review: dict, store=None) -> dict:
         "confirmed": sum(confirmed for confirmed, _ in counts.values()),
         "questions": sum(questions for _, questions in counts.values()),
     }
+
+
+def round_confirmed(path: Path) -> int:
+    """The confirmed problems in a round's `findings.json`, over its lenses. 0 for a missing or broken file."""
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+        return sum(len(entry.get("findings", {}).get("problems", [])) for entry in value["lenses"].values())
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return 0
 
 
 def round_summary(number: int, rounds: int, result: dict) -> str:
@@ -529,11 +512,13 @@ def builder_message(ref, round_folder: Path, command: str, evidence_dir: Path | 
         else ""
     )
     return (
-        f"Factory review round findings for {ref} are ready: {round_folder / 'findings.md'}. Read them. "
-        "For each finding, fix it, or record why you disagree with "
+        f"Factory review round findings for {ref} are ready: {round_folder / findings.NAME}. Read them. "
+        "The file is JSON with one entry per lens: its findings (problems, questions and limits), or why the lens "
+        f"failed. Within a lens, {findings.NUMBERING[0].lower()}{findings.NUMBERING[1:]} "
+        "For each problem, fix it, or record why you disagree with "
         f'{command} log {ref} "..." and do not change the code for it. '
         "A disagreement needs a reason that you can support: cite the code path, test or evidence file. "
-        "Answer the risks and questions too. "
+        "Answer the questions too. "
         f"Then write {round_folder / 'responses.md'} as one Markdown table: "
         "| Lens | # | Finding | Agree/Disagree | What you did |, one row for each finding. "
         "Name the evidence for each answer in What you did. "
@@ -663,7 +648,7 @@ def policy_request(card, record, folder: Path, approver_folder: Path, rounds: in
     """The approver's request for a run under the evidence policy: requirements and evidence, not code style."""
     round_lines = (
         "".join(
-            f"- Round {number}: findings `{folder / f'round-{number}' / 'findings.md'}`, "
+            f"- Round {number}: findings `{folder / f'round-{number}' / findings.NAME}`, "
             f"answers `{folder / f'round-{number}' / 'responses.md'}`\n"
             for number in range(1, rounds + 1)
         )
@@ -696,9 +681,20 @@ A problem in `validation.md` makes the verdict changes needed. You cannot overru
 Check that the card's agent dealt with each finding of the review rounds.
 Do not change any file in the repository.
 {REVIEW_COMMAND_RULES}
-Write your verdict to `{approver_folder / "verdict.md"}` in this format:
+Write your result in two files.
 
-    Verdict: approve
+First write `{approver_folder / verification.APPROVAL_NAME}`. It holds your verdict, and herdboard reads only it:
+
+{APPROVAL_EXAMPLE}
+
+- `verdict` is approve or changes needed.
+- Give one outcome for each criterion of the contract: satisfied or unsatisfied.
+- Add an exception only for a check whose status is blocked or not_applicable, and only when you accept its
+  reason. Name the check, the reason and the risk that remains. A failed check cannot have an exception.
+  An exception does not make an unsatisfied criterion satisfied. Write `[]` when there is none.
+
+Then write `{approver_folder / "verdict.md"}`: your reasons, for people. herdboard does not read a verdict
+from it. Use these sections:
 
     ## Acceptance
     | Criterion | Check | Evidence | Outcome |
@@ -716,83 +712,9 @@ Write your verdict to `{approver_folder / "verdict.md"}` in this format:
     ## Testing
     What the evidence shows was tested, and what it does not show.
 
-The first line is `Verdict: approve` or `Verdict: changes needed`. Write "None." in an empty section.
-
-Then write `{approver_folder / verification.APPROVAL_NAME}` with the same verdict:
-
-{APPROVAL_EXAMPLE}
-
-- Give one outcome for each criterion of the contract: satisfied or unsatisfied.
-- Add an exception only for a check whose status is blocked or not_applicable, and only when you accept its
-  reason. Name the check, the reason and the risk that remains. A failed check cannot have an exception.
-  An exception does not make an unsatisfied criterion satisfied. Write `[]` when there is none.
+Write "None." in an empty section.
 Finish writing both files before you end your turn. Do not wait for another prompt.
 """
-
-
-def approver_request(card, record, folder: Path, approver_folder: Path, plan: Path | None, rounds: int) -> str:
-    round_lines = (
-        "".join(
-            f"- Round {number}: findings `{folder / f'round-{number}' / 'findings.md'}`, "
-            f"answers `{folder / f'round-{number}' / 'responses.md'}`\n"
-            for number in range(1, rounds + 1)
-        )
-        or "- (none)\n"
-    )
-    plan_line = f"- The plan that the user agreed on: `{plan}`" if plan else "- The card has no plan."
-    body = "\n".join(card.body).strip() if card is not None else ""
-    return f"""# Factory approval
-
-Card {record["ref"]}: {card.title if card is not None else record["ref"]}
-
-{body or "(no description)"}
-
-- Repository: `{record["worktree_path"]}`
-- Branch `{record["branch"]}`, based on `{record.get("base") or "@{upstream}"}`
-- The full branch diff: `{approver_folder / "branch.patch"}`
-- Uncommitted changes: `{approver_folder / "uncommitted.patch"}`
-{plan_line}
-- The card's activity log: `{approver_folder / "log.md"}`
-- The review rounds:
-{round_lines}
-You are the approver. Do not review the code line by line again: the review rounds did that.
-Check that the change does every step of the plan, and that the card's agent dealt with each finding.
-Do not change any file in the repository.
-{REVIEW_COMMAND_RULES}
-Write your verdict to `{approver_folder / "verdict.md"}` in this format:
-
-    Verdict: approve
-
-    ## Plan steps not done
-    - Step: what is missing.
-
-    ## Disagreements
-    - Lens, finding: the reviewer's point and the agent's reason.
-
-    ## Findings left at the round limit
-    - Lens, finding.
-
-    ## Lenses that failed
-    - Round, lens: a round file says that this lens failed, so it did not review the change.
-
-    ## Testing
-    What the log shows was tested.
-
-The first line is `Verdict: approve` or `Verdict: changes needed`. Write "None." in an empty section.
-Finish writing the complete verdict file before you end your turn. Do not wait for another prompt.
-"""
-
-
-def verdict_of(text: str) -> str:
-    """The verdict on the first line, without its case, a byte order mark, Markdown marks or trailing period.
-
-    `Verdict: approve`, `## Verdict: approve`, `**Verdict:** approve`, `Verdict: _approve_.` and
-    ``Verdict: `approve` `` all give `approve`."""
-    first = text.strip().splitlines()[0].strip().lstrip("#" + BOM).strip(" \t*_`") if text.strip() else ""
-    found = re.match(r"verdict[*_`]*:[*_`]*\s*(.+)", first, re.IGNORECASE)
-    if not found:
-        return "unknown"
-    return found.group(1).strip(" \t*_`").rstrip(".").strip(" \t*_`").casefold()
 
 
 def _plan_changed(config, ref, state: dict) -> list[str]:
@@ -835,6 +757,7 @@ def _capture_evidence(store, ref, state: dict, worktree: Path, approver_folder: 
     (approver_folder / "contract.json").write_text(json.dumps(contract.to_dict(), indent=2), encoding="utf-8")
     (approver_folder / "validation.md").write_text(validation_text(report, head), encoding="utf-8")
     (approver_folder / verification.APPROVAL_NAME).unlink(missing_ok=True)
+    (approver_folder / "verdict.md").unlink(missing_ok=True)
     return contract, report, head
 
 
@@ -852,12 +775,14 @@ def _late_problems(store, ref, state: dict, worktree: Path, report: verification
     return [problem for problem in problems + _plan_changed(store.config, ref, state) if problem not in report.problems]
 
 
-def effective_verdict_text(approver_text: str, effective: str, reasons: list[str], exceptions: list[dict]) -> str:
-    """The verdict that the card gets: the evidence gate's result, then the approver's own verdict."""
-    first, _, rest = approver_text.strip().partition("\n")
+def effective_verdict_text(
+    approver_text: str | None, approver: str, effective: str, reasons: list[str], exceptions: list[dict]
+) -> str:
+    """The verdict that the card gets: the evidence gate's result, then the approver's verdict from
+    `approval.json` and its `verdict.md` prose, unchanged."""
     lines = [f"Verdict: {effective}", "", "## Evidence gate", ""]
     if reasons:
-        if verdict_of(approver_text) == "approve":
+        if approver == "approve":
             lines.append(f"herdboard changed the approver's verdict from approve to {effective}:")
         else:
             lines.append("herdboard found these problems with the evidence:")
@@ -867,7 +792,15 @@ def effective_verdict_text(approver_text: str, effective: str, reasons: list[str
     if exceptions:
         lines += ["", "Exceptions that the approver gave:"]
         lines += [f"- {entry['check']}: {entry['reason']} Remaining risk: {entry['risk']}" for entry in exceptions]
-    lines += ["", "## The approver's verdict", "", f"The approver wrote `{first.strip()}`.", "", rest.strip()]
+    prose = (approver_text or "").strip() or "(no verdict.md)"
+    lines += [
+        "",
+        "## The approver's verdict",
+        "",
+        f"The approver's {verification.APPROVAL_NAME} says {approver}.",
+        "",
+        prose,
+    ]
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -883,37 +816,34 @@ def _capture_change(worktree: Path, base: str, folder: Path) -> None:
 
 
 def run_approver(store, ref, record, card, writer=None) -> dict:
-    """Start the approver, wait for its verdict, and attach it to the card. Returns the verdict.
+    """Start the approver, wait for its `approval.json`, and attach the verdict to the card. Returns the verdict.
 
-    Under the evidence policy, herdboard checks the evidence before and after the approver, and the verdict
-    that the card gets is the gate's: missing, stale or failed evidence makes it changes needed."""
+    herdboard checks the evidence before and after the approver, and the verdict that the card gets is the
+    gate's: missing, stale or failed evidence makes it changes needed. A run from before the evidence policy
+    has no contract, so it cannot be approved: it must restart."""
     state = record["factory"]
+    if not under_policy(state):
+        return {
+            "stopped": False,
+            "error": "this run started before the evidence policy, so it has no verification contract. "
+            f"Restart it with `{restart_command(ref)}`.",
+        }
     folder = Path(state["folder"])
     approver_folder = folder / "approver"
     worktree = Path(record["worktree_path"])
     base = record.get("base") or "@{upstream}"
-    policy = under_policy(state)
-    if policy:
-        _capture_change(worktree, base, approver_folder)
-        contract, report, head = _capture_evidence(store, ref, state, worktree, approver_folder)
-    else:
-        capture_change(worktree, base, approver_folder)
+    _capture_change(worktree, base, approver_folder)
+    contract, report, head = _capture_evidence(store, ref, state, worktree, approver_folder)
     log = activity.read(store.config, ref)
     (approver_folder / "log.md").write_text(
         "".join(f"- {entry['time']} · {entry['author']} · {entry['message']}\n" for entry in log), encoding="utf-8"
     )
-    plan = attachments.plan_path(store.config, ref)
     role = record_run(store.config, record).approver
     kind, model, thinking = role.agent, role.model, role.thinking
     if kind == "pi":
         model = start_module.agent_model(store.config, model)
         thinking = start_module.thinking_level(store.config, model, thinking)
-    if policy:
-        request = policy_request(card, record, folder, approver_folder, state.get("round", 0))
-    else:
-        request = approver_request(
-            card, record, folder, approver_folder, plan if plan.exists() else None, state.get("round", 0)
-        )
+    request = policy_request(card, record, folder, approver_folder, state.get("round", 0))
     stopped = _cancelled(store, ref, folder)
     if stopped is not None:
         return stopped
@@ -927,26 +857,29 @@ def run_approver(store, ref, record, card, writer=None) -> dict:
         record["pane_id"],
         "right",
         f"hb-{ref.lower()}-approver",
-        output="verdict.md",
-        also=(verification.APPROVAL_NAME,) if policy else (),
+        output=verification.APPROVAL_NAME,
+        also=("verdict.md",),
         store=store,
         ref=ref,
     )
     update(ref, folder, status="approving", panes=[pane])
-    verdict_file = approver_folder / "verdict.md"
+    approval = approver_folder / verification.APPROVAL_NAME
+    # Only format problems get a repair prompt: the approver cannot fix stale evidence or a changed plan.
+    watch = OutputWatch(
+        pane, approval, lambda path: verification.approval_file_problems(contract, path), f"{kind} approver"
+    )
     deadline = time.monotonic() + REVIEW_TIMEOUT_SECONDS
-    seen, error = False, None
+    error = None
     while True:
         stopped = _cancelled(store, ref, folder)
         if stopped is not None:
             _close([pane])
             return stopped
-        status = _reviewer_status(pane)
-        seen = seen or status is not None
-        if verdict_file.exists() and status in (None, "idle", "done"):
+        result = watch.poll()
+        if result is True:
             break
-        if seen and status is None:
-            error = f"The {kind} approver stopped before it wrote its verdict."
+        if result:
+            error = result
             break
         if time.monotonic() >= deadline:
             error = f"The {kind} approver did not finish in {REVIEW_TIMEOUT_SECONDS // 60} minutes."
@@ -956,16 +889,15 @@ def run_approver(store, ref, record, card, writer=None) -> dict:
     update(ref, folder, panes=[])
     if error is not None:
         return {"stopped": False, "error": error}
-    text = verdict_file.read_text(encoding="utf-8-sig", errors="replace")
-    if not policy:
-        attachments.add(store, ref, verdict_file, name=VERDICT_NAME)
-        return {"stopped": False, "verdict": verdict_of(text)}
     report.problems += _late_problems(store, ref, state, worktree, report, head)
-    effective, reasons, exceptions = verification.gate(
-        contract, report, approver_folder / verification.APPROVAL_NAME, verdict_of(text)
-    )
+    effective, reasons, exceptions = verification.gate(contract, report, approval)
+    verdict_file = approver_folder / "verdict.md"
+    text = verdict_file.read_text(encoding="utf-8-sig", errors="replace") if verdict_file.exists() else None
     published = approver_folder / VERDICT_NAME
-    published.write_text(effective_verdict_text(text, effective, reasons, exceptions), encoding="utf-8")
+    published.write_text(
+        effective_verdict_text(text, verification.approval_verdict(approval), effective, reasons, exceptions),
+        encoding="utf-8",
+    )
     attachments.add(store, ref, published, name=VERDICT_NAME)
     return {"stopped": False, "verdict": effective, "reasons": reasons}
 
@@ -1143,16 +1075,13 @@ def _step(store, ref, folder: Path, record, card, config_file, writer) -> int | 
             return _approve(store, ref, folder, record, card, writer)
         return _end(store, ref, folder, "done", "Factory: no change to review.", f"Factory of {ref} done", writer)
     if number:
-        # The round's count is wait_round's per-lens count, stored with its round. A recount of the
-        # merged findings could read a lens's open fence as running into the next lens's closing
-        # fence, and as clean.
+        # The round's count is wait_round's per-lens count, stored with its round.
         counts = state.get("counts") or {}
         if counts.get("round") == number:
             confirmed = counts["confirmed"]
         else:
-            # A run without this round's counts: the merged findings are counted again.
-            last = folder / f"round-{number}" / "findings.md"
-            confirmed = count_confirmed(last.read_text(encoding="utf-8", errors="replace")) if last.exists() else 0
+            # A run without this round's counts: the round's findings are counted again.
+            confirmed = round_confirmed(folder / f"round-{number}" / findings.NAME)
         # A lens that failed did not review the change: its round does not count as clean.
         failed = state.get("failed") or []
         reason = None

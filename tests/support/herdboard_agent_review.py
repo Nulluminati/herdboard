@@ -1,4 +1,27 @@
+import json
+
 from support.herdboard_merge import GitHerdr
+
+FINDINGS = {
+    "version": 1,
+    "problems": [
+        {"severity": "high", "path": "a.py", "line": 1, "problem": "A bug.", "fix": "Fix it."},
+        {"severity": "low", "path": "a.py", "line": 2, "problem": "Style.", "fix": "Rename it."},
+    ],
+    "questions": [],
+    "limits": [],
+}
+
+
+def findings_text(problems=None, questions=(), limits=()) -> str:
+    """A findings.json text, by default with the two problems of FINDINGS."""
+    value = dict(FINDINGS, questions=list(questions), limits=list(limits))
+    if problems is not None:
+        value["problems"] = list(problems)
+    return json.dumps(value)
+
+
+NO_FINDINGS = findings_text(problems=[])
 
 
 class ReviewerHerdr(GitHerdr):
@@ -7,11 +30,13 @@ class ReviewerHerdr(GitHerdr):
     def __init__(self, root):
         super().__init__(root)
         self.reviewer_states = ["working", "idle"]
-        self.findings = "## Confirmed problems\n- [high] a.py:1: bug. Fix it.\n- [low] a.py:2: style.\n"
+        self.findings = findings_text()
+        # The findings that the reviewer writes after a repair prompt; None keeps `findings`.
+        self.repaired = None
         self.review_folder = None
         self.reviewer_pane = None
         # The file that the agent in the split writes when it turns idle.
-        self.output = "findings.md"
+        self.output = "findings.json"
 
     def __call__(self, argv, timeout=120):
         args = argv[1:]
@@ -29,6 +54,11 @@ class ReviewerHerdr(GitHerdr):
             for panes in self.panes.values():
                 if args[2] in panes:
                     panes.remove(args[2])
+            return self.reply(argv, {"type": "ok"})
+        if operation == "agent prompt" and args[2] == self.reviewer_pane:
+            self.calls.append(args)
+            if self.repaired is not None:
+                self.findings = self.repaired
             return self.reply(argv, {"type": "ok"})
         if operation in ("notification show", "agent wait"):
             self.calls.append(args)

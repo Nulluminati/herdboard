@@ -101,8 +101,8 @@ def brief_text(
     if item.factory:
         lines += [
             "Each run of this automation is a factory run: lens reviewers check the agent's work, the agent "
-            "fixes their findings, and an approver gives a verdict. Write the `Review lenses:` line in the "
-            "plan.",
+            "fixes their findings, and an approver gives a verdict. Write the `lenses` key in the plan's "
+            "`herdboard-verification` block.",
             "",
         ]
     if plan and plan.strip():

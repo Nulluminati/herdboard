@@ -13,7 +13,7 @@ from unittest.mock import MagicMock, patch
 
 from herdboard import activity, agent_review, attachments, pi_extensions, review, sandbox, start
 from support.git_env import isolated
-from support.herdboard_agent_review import ReviewerHerdr
+from support.herdboard_agent_review import NO_FINDINGS, ReviewerHerdr, findings_text
 from support.herdboard_cli import CliTestCase
 from support.herdboard_merge import MergeTestCase
 
@@ -272,7 +272,7 @@ class RequestTests(AgentReviewTestCase):
             self.main_branch(),
             str(self.worktree),
             "b.txt",
-            str(folder / "findings.md"),
+            str(folder / "findings.json"),
         ):
             self.assertIn(part, text)
 
@@ -340,169 +340,25 @@ class RequestTests(AgentReviewTestCase):
         self.assertIn("You do not need to run a command or send a notification", request)
         self.assertIn("terminal-browser open", request)
 
-    def test_a_verification_limit_is_not_counted_as_a_finding(self):
-        findings = self.root / "findings.md"
-        findings.write_text(
-            "## Confirmed problems\n- [high] a.py:1: bug.\n\n## Risks and questions\n- a.py:2: why?\n\n"
-            "## Verification limits\n- The tests could not run.\n- No display.\n"
-        )
-        self.assertEqual(agent_review._count_findings(findings), 2)
-
-    def test_a_verification_limit_in_another_heading_style_is_not_counted(self):
-        findings = self.root / "findings.md"
-        for heading in ("## Verification limits:", "**Verification limits**", "# Verification Limits"):
-            with self.subTest(heading=heading):
-                findings.write_text(
-                    "## Confirmed problems\n- [high] a.py:1: bug.\n\n## Risks and questions\n- a.py:2: why?\n\n"
-                    f"{heading}\n- The tests could not run.\n- No display.\n"
-                )
-                self.assertEqual(agent_review._count_findings(findings), 2)
-
-    def test_a_findings_heading_in_another_style_starts_a_new_section(self):
-        findings = self.root / "findings.md"
-        # A bold confirmed heading ends a Verification limits section: its findings count again.
-        findings.write_text(
-            "## Verification limits\n- The tests could not run.\n\n**Confirmed problems (1)**\n- [high] a.py:1: bug.\n"
-        )
-        self.assertEqual(agent_review._count_findings(findings), 1)
-        # A third-level Verification limits heading still hides the lines under it.
-        findings.write_text(
-            "## Confirmed problems\n- [high] a.py:1: bug.\n\n### Verification limits\n- The tests could not run.\n\n"
-            "### Risks and questions (1)\n- a.py:2: why?\n"
-        )
-        self.assertEqual(agent_review._count_findings(findings), 2)
-        # A question is a finding too, in whatever heading style: this file has 3, not 2.
-        findings.write_text(
-            "### Confirmed problems (2)\n- [high] a.py:1: bug.\n- [low] a.py:2: leak.\n\n"
-            "### Risks and questions (1)\n- a.py:3: why?\n"
-        )
-        self.assertEqual(agent_review._count_findings(findings), 3)
-        # A wrapped line that starts with a section name is prose, not a new section.
-        findings.write_text(
-            "## Confirmed problems\n- [high] a.py:1: bug.\n  Verification limits: not run.\n- [low] a.py:2: leak.\n"
-        )
-        self.assertEqual(agent_review._count_findings(findings), 2)
-
-    def test_a_none_bullet_is_not_counted_as_a_finding(self):
-        findings = self.root / "findings.md"
-        findings.write_text(
-            "## Confirmed problems\n- None.\n\n## Risks and questions\n- a.py:2: why?\n- none\n\n"
-            "## Verification limits\n- None.\n"
-        )
-        self.assertEqual(agent_review._count_findings(findings), 1)
-
-    def test_an_emphasised_none_bullet_is_not_counted_as_a_finding(self):
-        findings = self.root / "findings.md"
-        for bullet in ("- **None.**", "- **None**.", "- _none_", "- *None*", "- __NONE.__"):
-            with self.subTest(bullet=bullet):
-                self.assertTrue(agent_review.is_none_bullet(bullet))
-                findings.write_text(f"## Confirmed problems\n{bullet}\n\n## Risks and questions\n- a.py:2: why?\n")
-                self.assertEqual(agent_review._count_findings(findings), 1)
-
-    def test_an_emphasised_finding_is_not_a_none_bullet(self):
-        for bullet in ("- **None of the tests ran.**", "- _nonexistent_ path in a.py:1", "- **a.py:1**: none"):
-            with self.subTest(bullet=bullet):
-                self.assertFalse(agent_review.is_none_bullet(bullet))
-
-    def test_a_finding_in_another_bullet_style_is_counted(self):
-        findings = self.root / "findings.md"
-        for bullet in ("* ", "+ ", "1. ", "2) ", "  - "):
-            with self.subTest(bullet=bullet):
-                findings.write_text(
-                    f"## Confirmed problems\n{bullet}[high] a.py:1: bug.\n\n## Risks and questions\n- a.py:2: why?\n\n"
-                    f"## Verification limits\n{bullet}The tests could not run.\n"
-                )
-                self.assertEqual(agent_review._count_findings(findings), 2)
-
-    def test_a_none_bullet_in_another_bullet_style_is_not_counted(self):
-        for bullet in ("* None.", "1. **None**", "  - none"):
-            with self.subTest(bullet=bullet):
-                self.assertTrue(agent_review.is_none_bullet(bullet))
-
-    def test_a_nested_bullet_is_not_counted_as_a_finding(self):
-        findings = self.root / "findings.md"
-        findings.write_text(
-            "## Confirmed problems\n1. [high] a.py:1: bug.\n   - Proof: the test fails.\n"
-            "## Risks and questions\n- a.py:2: why?\n  - detail\n"
-        )
-        self.assertEqual(agent_review._count_findings(findings), 2)
-
-    def test_a_tab_and_four_spaces_are_the_same_indentation(self):
-        findings = self.root / "findings.md"
-        # Markdown advances a tab to the next multiple of 4 columns, so a tab and four spaces are one level.
-        findings.write_text("## Confirmed problems\n\t- [high] a.py:1: bug.\n    - [high] b.py:2: leak.\n")
-        self.assertEqual(agent_review._count_findings(findings), 2)
-        # A detail line indented with a tab is deeper than a finding indented with two spaces.
-        findings.write_text("## Confirmed problems\n  - [high] a.py:1: bug.\n\t- a nested detail.\n")
-        self.assertEqual(agent_review._count_findings(findings), 1)
-
-    def test_a_line_inside_a_code_fence_is_not_counted_as_a_finding(self):
-        findings = self.root / "findings.md"
-        for fence in ("```", "~~~", "````", "  ```"):
-            with self.subTest(fence=fence):
-                findings.write_text(
-                    "## Confirmed problems\n- [high] a.py:1: bug.\n\n"
-                    f"{fence}diff\n- for a in b:\n+ for a in c:\n## Verification limits\n{fence}\n\n"
-                    "## Risks and questions\n- a.py:2: why?\n\n"
-                    "## Verification limits\n- The tests could not run.\n"
-                )
-                self.assertEqual(agent_review._count_findings(findings), 2)
-
-    def test_a_code_fence_closes_only_at_a_fence_of_its_own_kind(self):
-        findings = self.root / "findings.md"
-        findings.write_text(
-            "## Confirmed problems\n````\n```\n- not a finding\n~~~\n```\n- not a finding\n````\n- a.py:1: bug.\n"
-        )
-        self.assertEqual(agent_review._count_findings(findings), 1)
-
-    def test_a_code_fence_that_never_closes_hides_no_finding(self):
-        findings = self.root / "findings.md"
-        findings.write_text("## Confirmed problems\n- a.py:1: bug.\n```\n- a.py:2: bug.\n")
-        self.assertEqual(agent_review._count_findings(findings), 2)
-
-    def test_close_open_fence_balances_only_a_fence_that_the_text_leaves_open(self):
-        closed = "a.py:1: bug.\n```bash\nuv run pytest\n```\nmore prose.\n"
-        self.assertEqual(agent_review.open_fence(closed), None)
-        self.assertEqual(agent_review.close_open_fence(closed), closed)
-        # The close matches the fence's character and length: a shorter one closes nothing.
-        self.assertEqual(agent_review.open_fence("```text\na pasted log tail"), "```")
-        self.assertEqual(agent_review.close_open_fence("```text\na pasted log tail"), "```text\na pasted log tail\n```")
-        self.assertEqual(agent_review.close_open_fence("~~~\na shell result"), "~~~\na shell result\n~~~")
-        # A fence of four backticks closes with four or more, so a three-backtick line inside is content.
-        self.assertEqual(agent_review.close_open_fence("````md\n```bash\nls\n```"), "````md\n```bash\nls\n```\n````")
-
-    def test_a_code_fence_after_a_byte_order_mark_still_hides_its_lines(self):
-        findings = self.root / "findings.md"
-        findings.write_text(
-            "\ufeff```py\n- a.py:1: bug.\n```\n\n## Confirmed problems\n- a.py:2: bug.\n", encoding="utf-8"
-        )
-        self.assertEqual(agent_review._count_findings(findings), 1)
-
-    def test_a_findings_file_that_is_not_utf8_is_counted(self):
-        findings = self.root / "findings.md"
-        findings.write_bytes(b"## Confirmed problems\n- a.py:1: bad byte \xff.\n")
-        self.assertEqual(agent_review._count_findings(findings), 1)
-
-    def test_a_findings_file_that_starts_with_a_byte_order_mark_keeps_its_first_heading(self):
-        findings = self.root / "findings.md"
-        findings.write_text("\ufeff## Confirmed problems\n- a.py:1: bug.\n- a.py:2: leak.\n", encoding="utf-8")
-        self.assertEqual(agent_review._count_findings(findings), 2)
-        self.assertEqual(agent_review.heading_text("\ufeff## Confirmed problems"), "confirmed problems")
-
     def test_the_request_separates_proof_concerns_and_limits(self):
         record = {"ref": self.card.ref, "worktree_path": str(self.repo), "branch": "test"}
         text = agent_review.request_text(self.card, record, "main", self.root, [])
         for part in (
-            "A confirmed problem cites path:line and the observable failure or the concrete code path that shows it.",
+            "A confirmed problem names its path and line and the observable failure or the concrete code path "
+            "that shows it.",
             "You do not need to run the code to confirm a defect that the code itself shows.",
-            "Put a concern that you cannot prove under Risks and questions.",
-            "say exactly what you could not check under Verification limits",
+            "Put a concern that you cannot prove under questions.",
+            "say exactly what you could not check under limits",
             "A limit is not a finding, and it is not a successful check.",
-            "    ## Confirmed problems\n",
-            "    ## Risks and questions\n",
-            "    ## Verification limits\n",
+            f"Write your findings to `{self.root / 'findings.json'}` as one JSON object:",
+            '"problems": [',
+            '"questions": [',
+            '"limits": [',
+            "`severity` is high, medium or low.",
+            "Use no other keys.",
         ):
             self.assertIn(part, text)
+        self.assertNotIn("## Confirmed problems", text)
         self.assertNotIn("Do not report that you cannot run tests", text)
 
     def test_claude_reviewer_keeps_browser_support(self):
@@ -801,9 +657,9 @@ class WaitTests(AgentReviewTestCase):
     def test_findings_go_to_the_log_and_the_card_agent_then_the_pane_closes(self):
         result = self.request()
         self.assertEqual(self.wait(), 0)
-        findings = Path(result["folder"]) / "findings.md"
+        findings = Path(result["folder"]) / "findings.json"
         self.assertEqual(self.calls("pane", "close"), [["pane", "close", result["pane_id"]]])
-        self.assertEqual(self.log()[-1], f"Agent review by codex done: 2 findings. {findings}")
+        self.assertEqual(self.log()[-1], f"Agent review by codex done: 2 problems, 0 questions. {findings}")
         prompt = self.calls("agent", "prompt")[-1]
         self.assertEqual(prompt[2], "w9:p1")
         for part in (
@@ -815,12 +671,77 @@ class WaitTests(AgentReviewTestCase):
             "herdboard log",
             "Do not change any code",
             "Wait for the user",
+            "the problems are 1 to P in file order, then the questions continue from P+1",
         ):
             self.assertIn(part, prompt[3])
         notification = self.calls("notification", "show")[-1]
         self.assertEqual(notification[2], f"Agent review of {self.card.ref} done")
         self.assertNotIn("agent_review", self.records()[self.card.ref])
         self.assertEqual(self.calls("plugin", "action", "invoke"), [])
+
+    def test_the_log_counts_problems_and_questions_but_not_limits(self):
+        self.fake.findings = findings_text(
+            questions=[{"path": "a.py", "line": None, "concern": "Why?"}], limits=["No display."]
+        )
+        self.request()
+        self.assertEqual(self.wait(), 0)
+        self.assertIn("done: 2 problems, 1 questions.", self.log()[-1])
+
+    def reviewer_prompts(self):
+        return [c for c in self.calls("agent", "prompt") if c[2] == self.fake.reviewer_pane]
+
+    def test_an_invalid_file_gets_one_repair_prompt_then_the_valid_file_is_delivered(self):
+        self.fake.findings = "## Confirmed problems\n- a.py:1: bug.\n"
+        self.fake.repaired = findings_text()
+        self.fake.reviewer_states = ["working", "idle", "working", "idle"]
+        result = self.request()
+        self.assertEqual(self.wait(), 0, self.errors.getvalue())
+        repairs = self.reviewer_prompts()
+        self.assertEqual(len(repairs), 1)
+        for part in (str(self.folder / "findings.json"), "is not valid JSON", "Write it again"):
+            self.assertIn(part, repairs[0][3])
+        self.assertNotIn("\n", repairs[0][3])
+        self.assertEqual(self.calls("pane", "close"), [["pane", "close", result["pane_id"]]])
+        self.assertIn("done: 2 problems, 0 questions.", self.log()[-1])
+
+    def test_a_second_invalid_file_fails_the_review(self):
+        self.fake.findings = "## Confirmed problems\n- a.py:1: bug.\n"
+        self.fake.repaired = json.dumps({"version": 1, "problems": []})
+        self.fake.reviewer_states = ["working", "idle", "working", "idle"]
+        self.request()
+        self.assertEqual(self.wait(), 1)
+        self.assertEqual(len(self.reviewer_prompts()), 1)
+        self.assertEqual(self.calls("agent", "prompt"), self.reviewer_prompts())
+        self.assertIn("Agent review failed: The codex reviewer wrote an invalid", self.log()[-1])
+        self.assertIn("questions must be a list", self.log()[-1])
+        self.assertNotIn("agent_reviewed", self.records()[self.card.ref])
+
+    def test_a_reviewer_that_worked_and_went_idle_without_the_file_gets_a_repair_prompt(self):
+        self.fake.findings = None
+        self.fake.repaired = findings_text()
+        self.fake.reviewer_states = ["working", "idle", "working", "idle"]
+        self.request()
+        self.assertEqual(self.wait(), 0, self.errors.getvalue())
+        repairs = self.reviewer_prompts()
+        self.assertEqual(len(repairs), 1)
+        self.assertIn("does not exist", repairs[0][3])
+
+    def test_an_invalid_file_of_a_reviewer_not_detected_yet_is_awaited(self):
+        # The reviewer can still be writing the file before Herdr detects it.
+        self.fake.reviewer_states = [None, "working", "idle"]
+        self.request()
+        (self.folder / "findings.json").write_text('{"version": 1, "probl')
+        self.assertEqual(self.wait(), 0, self.errors.getvalue())
+        self.assertEqual(self.reviewer_prompts(), [])
+
+    def test_a_reviewer_idle_before_it_was_seen_working_gets_no_repair_prompt(self):
+        # Herdr can report idle before the reviewer starts its first message: that is no reason to repair.
+        self.fake.findings = None
+        self.fake.reviewer_states = ["idle", "idle", None]
+        self.request()
+        self.assertEqual(self.wait(), 1)
+        self.assertEqual(self.reviewer_prompts(), [])
+        self.assertIn("stopped before it wrote", self.log()[-1])
 
     def test_ready_findings_save_the_reviewed_head(self):
         result = self.request()
@@ -829,7 +750,7 @@ class WaitTests(AgentReviewTestCase):
             self.records()[self.card.ref]["agent_reviewed"],
             {
                 "head": self.git(self.worktree, "rev-parse", "HEAD"),
-                "findings": str(Path(result["folder"]) / "findings.md"),
+                "findings": str(Path(result["folder"]) / "findings.json"),
             },
         )
 
@@ -847,8 +768,8 @@ class WaitTests(AgentReviewTestCase):
         self.assertEqual(self.wait(), 1)
         self.fake.reviewer_states = ["idle"]
         result = self.request(reviewer="pi")
-        findings = Path(result["folder"]) / "findings.md"
-        findings.write_text("No findings.\n")
+        findings = Path(result["folder"]) / "findings.json"
+        findings.write_text(NO_FINDINGS)
         self.assertEqual(self.wait(), 0)
         self.assertEqual(self.errors.getvalue(), "")
         self.assertIn(str(findings), self.calls("agent", "prompt")[-1][3])
@@ -868,9 +789,9 @@ class WaitTests(AgentReviewTestCase):
             self.assertEqual(agent_review.wait(self.store, self.card.ref, Path(first["folder"])), 1)
         self.assertEqual(self.records()[self.card.ref]["agent_review"]["folder"], second["folder"])
         self.fake.reviewer_states = ["idle"]
-        (self.folder / "findings.md").write_text("No findings.\n")
+        (self.folder / "findings.json").write_text(NO_FINDINGS)
         self.assertEqual(self.wait(), 0)
-        self.assertIn(str(self.folder / "findings.md"), self.calls("agent", "prompt")[-1][3])
+        self.assertIn(str(self.folder / "findings.json"), self.calls("agent", "prompt")[-1][3])
 
     def test_delivery_failure_is_not_reported_as_success(self):
         self.request()
@@ -885,8 +806,8 @@ class WaitTests(AgentReviewTestCase):
             self.assertEqual(self.wait(), 1)
         self.assertEqual(self.calls("agent", "prompt"), [])
         self.assertIn("cannot prompt", self.errors.getvalue())
-        self.assertTrue(any("done: 2 findings" in entry for entry in self.log()))
-        self.assertIn(str(self.folder / "findings.md"), self.log()[-1])
+        self.assertTrue(any("done: 2 problems, 0 questions" in entry for entry in self.log()))
+        self.assertIn(str(self.folder / "findings.json"), self.log()[-1])
         self.assertEqual(self.calls("notification", "show")[-1][2], f"Agent review of {self.card.ref} delivery failed")
 
     def test_a_prompt_failure_reports_completed_findings_and_delivery_failure(self):
@@ -901,9 +822,9 @@ class WaitTests(AgentReviewTestCase):
         with patch.object(start, "command", side_effect=failed_prompt):
             self.assertEqual(self.wait(), 1)
         self.assertIn("cannot prompt", self.errors.getvalue())
-        self.assertTrue(any("done: 2 findings" in entry for entry in self.log()))
+        self.assertTrue(any("done: 2 problems, 0 questions" in entry for entry in self.log()))
         self.assertTrue(self.log()[-1].startswith("Agent review delivery failed:"))
-        self.assertIn(str(self.folder / "findings.md"), self.log()[-1])
+        self.assertIn(str(self.folder / "findings.json"), self.log()[-1])
         self.assertEqual(self.calls("notification", "show")[-1][2], f"Agent review of {self.card.ref} delivery failed")
 
     def test_the_answer_command_uses_the_worker_config_file(self):
@@ -1082,7 +1003,7 @@ class LinearRequestTests(AgentReviewTestCase):
             },
         )
         self.fake.agent = True
-        source = self.root / "findings.md"
+        source = self.root / "findings.json"
         source.write_text("# Findings\n\nCaches are here.\n", encoding="utf-8")
         attachments.add(self.store, "ENG-7", source)
         reviewer = agent_review.AgentReviewer(self.store, self.repo, writer=FakeIssueWriter(LINEAR_ISSUE))
@@ -1160,4 +1081,4 @@ class NoRepositoryAgentReviewTests(AgentReviewTestCase):
         code = self.wait()
         self.assertEqual(code, 0, self.errors.getvalue())
         prompt = next(c for c in self.calls("agent", "prompt") if c[2] == self.result["pane_id"])
-        self.assertIn("findings.md", prompt[-1])
+        self.assertIn("findings.json", prompt[-1])

@@ -121,7 +121,7 @@ herdboard keeps its state in `~/.local/state/herdboard/`:
 | `plans.json`, `plans/<id>.log` | The running planner of each card and automation, and the plan worker's output |
 | `automations.json` | The last handled due time, last run, last card and last result of each automation |
 | `automations.log` | The tick's output on macOS |
-| `reviews/<id>-<time>-<random>/` | Agent review requests and findings |
+| `reviews/<id>-<time>-<random>/` | Agent review requests and findings (`findings.json`) |
 | `prs/<id>-<time>-<random>/` | Pull request requests and the written description |
 | `pr_reviews.json` | The workspace, Hunk session, agent and review state of each pull request review, keyed `owner/repo#N` |
 | `pr-reviews/` | The request for each pull request reviewer, and its worker's output |

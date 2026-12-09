@@ -166,7 +166,7 @@ The builder cannot change the contract or exempt a check. For a check that canno
 
 Before the approver starts, herdboard checks the report against the contract, the current HEAD, a clean tree (tracked and untracked files) and the plan digest. It copies the report and its files to `approver/evidence/` and writes its findings to `approver/validation.md`. The approver reads both.
 
-The lens reviewers check the code. The approver checks the requirements and the evidence. It writes `verdict.md` (with an Acceptance table: criterion, check, evidence, outcome) and `approval.json`:
+The lens reviewers check the code. The approver checks the requirements and the evidence. It writes `approval.json`, the only source of its verdict, and `verdict.md`, its reasons for people (with an Acceptance table: criterion, check, evidence, outcome). herdboard does not read a verdict from `verdict.md`.
 
 ```json
 {
@@ -189,7 +189,7 @@ After the approver ends, herdboard checks again: the same HEAD, a clean tree, un
 - A missing result, an unknown check, a pass without proof, or a pass with a non-zero exit code.
 - A failed required check. An exception cannot excuse it.
 - A blocked or inapplicable check without a valid exception.
-- No `approval.json`, a malformed one, or one that disagrees with `verdict.md`.
+- A malformed `approval.json`.
 - A criterion without an outcome, or one that the approver found unsatisfied. An exception does not satisfy a criterion.
 - A commit, a tree change or an evidence change during the approval.
 - A plan that changed after the run started. Restart the factory with the new plan.
@@ -198,7 +198,9 @@ An exception names one blocked or inapplicable check, a reason and the remaining
 
 herdboard never raises a verdict. When the approver writes `changes needed`, the result is `changes needed`.
 
-The card gets `factory-verdict.md`. Its first line is the effective verdict. An Evidence gate section lists the reasons when herdboard changed the verdict, and the exceptions that stand. The approver's own verdict follows. The log says `Factory done: approve.`, `Factory done: changes needed.`, or `Factory done: changes needed. The evidence gate found N problems: see factory-verdict.md.`
+herdboard checks the format of `approval.json` when the approver ends its turn: the version, the verdict word, one outcome per criterion, and the shape of the exceptions. A format problem, or no file, gets one repair prompt. A second failure stops the run with `Factory approver failed`. Evidence problems, such as stale evidence, a dirty tree or an exception for a passed check, get no repair prompt: the approver cannot fix them, so they only make the verdict `changes needed`.
+
+The card gets `factory-verdict.md`. Its first line is the effective verdict. An Evidence gate section lists the reasons when herdboard changed the verdict, and the exceptions that stand. The approver's verdict from `approval.json` follows, then its `verdict.md` prose unchanged, or `(no verdict.md)`. The log says `Factory done: approve.`, `Factory done: changes needed.`, or `Factory done: changes needed. The evidence gate found N problems: see factory-verdict.md.`
 
 Every completed assessment moves the card to Review, also `changes needed`. Review means that the work is ready for you to inspect, not that it is approved. herdboard never merges: you merge with `m` as before.
 
@@ -210,15 +212,15 @@ A run without the code lens (a preset or Custom run with `lenses_on = ["security
 
 Each review request now says:
 
-- A confirmed problem cites `path:line` and the observable failure or the concrete code path that shows it. Static evidence is enough.
-- A concern that the reviewer cannot prove goes under Risks and questions.
-- What the reviewer could not check goes under a Verification limits section. A limit is not a finding, so it does not start another round, and it is not a successful check.
+- A confirmed problem names its path and line and the observable failure or the concrete code path that shows it. Static evidence is enough.
+- A concern that the reviewer cannot prove goes under `questions`.
+- What the reviewer could not check goes under `limits`. A limit is not a finding, so it does not start another round, and it is not a successful check.
 
-The finding headings, severities and counts stay the same. Reviewers still do not repeat a finding that the builder disagreed with, unless they have new evidence. The builder's answers name the evidence for each fix and the reason for each disagreement.
+The reviewer writes them to `findings.json`. See [The findings file](factory-runs.md#the-findings-file). Reviewers still do not repeat a finding that the builder disagreed with, unless they have new evidence. The builder's answers name the evidence for each fix and the reason for each disagreement.
 
 ## Runs from before this policy
 
-A factory run that was active before this change keeps its old approval: no contract, no evidence gate, and the old no-change shortcut. A start record without `verification` in its factory state is such a run. Every new run uses the policy, also on a card or worktree that had an old run.
+A factory run that was active before this policy has no contract, so herdboard cannot approve it. It keeps the old no-change shortcut, but when it reaches the approver it stops with `Factory approver failed` and the restart command, `herdboard factory <id> --restart`. A start record without `verification` in its factory state is such a run. Every new run uses the policy, also on a card or worktree that had an old run.
 
 To move an old plan to the policy, plan the card again with `P`. The planner adds acceptance criteria and the contract. Then start the factory again.
 

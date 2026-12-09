@@ -3,8 +3,8 @@
 The plan holds one fenced JSON block labeled `herdboard-verification`: the workflow, the acceptance
 criteria and the checks that prove them. A new factory run needs a valid one. The run freezes the contract
 and a digest of the plan. Before its ready signal, the builder writes `verification.json` and the output of
-each check into the run's `evidence/` folder. The approver writes `approval.json` beside its verdict.
-Software then decides whether the approval stands.
+each check into the run's `evidence/` folder. The approver writes `approval.json`, the only source of its verdict,
+and `verdict.md`, its prose for people. Software then decides whether the approval stands.
 
 This checks that the evidence is complete, current and consistent. It does not prove that an agent ran a
 command: an agent with the user's permissions can write any file. Command text is data here: herdboard
@@ -23,6 +23,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import attachments
+from .config import LENSES
 from .model import HerdboardError
 
 VERSION = 1
@@ -38,6 +39,8 @@ GIT_TIMEOUT = 30
 IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 # A fence may be indented, such as in a list item or in the plan format's example.
 FENCE = re.compile(r"^[ \t]*(?P<fence>`{3,}|~{3,})[ \t]*(?P<label>[^`\s]*)[ \t]*$")
+# A plan line from before the `lenses` key, such as `- Review lenses: security, code`.
+PROSE_LENSES = re.compile(r"^\s*(?:[-*]\s*)?Review lenses:", re.IGNORECASE | re.MULTILINE)
 FIX = "Update the plan (press P on the board, or run `herdboard plan <ref>`), then start the factory again."
 
 
@@ -81,6 +84,8 @@ class Contract:
     workflow: str
     criteria: tuple[dict, ...]
     checks: tuple[dict, ...]
+    # The factory lenses that review the change. None runs every lens.
+    lenses: tuple[str, ...] | None = None
 
     @property
     def check_ids(self) -> tuple[str, ...]:
@@ -94,12 +99,16 @@ class Contract:
         return next(check for check in self.checks if check["id"] == check_id)
 
     def to_dict(self) -> dict:
-        return {
+        value = {
             "version": self.version,
             "workflow": self.workflow,
             "criteria": [dict(entry) for entry in self.criteria],
             "checks": [dict(entry) for entry in self.checks],
         }
+        # Only when set, so a contract without lenses keeps its digest.
+        if self.lenses is not None:
+            value["lenses"] = list(self.lenses)
+        return value
 
     @property
     def digest(self) -> str:
@@ -110,7 +119,7 @@ class Contract:
         """A contract from the plan's JSON. Raises `verification_plan_invalid` with the field that is wrong."""
         if not isinstance(value, dict):
             raise _invalid("the block must be one JSON object")
-        unknown = sorted(set(value) - {"version", "workflow", "criteria", "checks"})
+        unknown = sorted(set(value) - {"version", "workflow", "criteria", "checks", "lenses"})
         if unknown:
             raise _invalid(f"unknown field {unknown[0]}")
         version = value.get("version")
@@ -156,7 +165,22 @@ class Contract:
         for criterion in criteria:
             if criterion["id"] not in covered:
                 raise _invalid(f"criterion {criterion['id']} has no check")
-        return cls(VERSION, workflow, tuple(dict(entry) for entry in criteria), tuple(dict(entry) for entry in checks))
+        lenses = _lenses(value["lenses"]) if "lenses" in value else None
+        return cls(
+            VERSION, workflow, tuple(dict(entry) for entry in criteria), tuple(dict(entry) for entry in checks), lenses
+        )
+
+
+def _lenses(value) -> tuple[str, ...]:
+    if not isinstance(value, list) or not value:
+        raise _invalid(f"lenses must list at least one lens of {', '.join(LENSES)}; leave it out for every lens")
+    for name in value:
+        if name not in LENSES:
+            raise _invalid(f"lenses names unknown lens {name}; use {', '.join(LENSES)}")
+    duplicate = next((name for index, name in enumerate(value) if name in value[:index]), None)
+    if duplicate is not None:
+        raise _invalid(f"duplicate lens {duplicate}")
+    return tuple(value)
 
 
 def _fields(value, where: str, names) -> None:
@@ -234,7 +258,13 @@ def parse_contract(plan_text: str | None) -> Contract:
         raise _invalid(f"it is not valid JSON: {error}") from error
     if not isinstance(value, dict):
         raise _invalid("the block must be one JSON object")
-    return Contract.from_dict(value)
+    contract = Contract.from_dict(value)
+    if contract.lenses is None and PROSE_LENSES.search(plan_text):
+        raise _invalid(
+            'the plan has a `Review lenses:` line, but factory lenses now go in the block\'s "lenses" key, '
+            'such as "lenses": ["security", "code"]. Move them into the block'
+        )
+    return contract
 
 
 def check_plan(config, ref: str) -> tuple[Contract, str]:
@@ -518,21 +548,21 @@ def changed_since(report: Report, evidence_dir: Path, subject: str = "The eviden
 # The approver's structured approval.
 
 
-def _approval_problems(contract: Contract, report: Report, approval, verdict: str):
-    """The problems of `approval.json`, the exceptions that it grants, and the criteria found unsatisfied."""
-    problems, exceptions, unsatisfied = [], {}, []
+def _check_approval(contract: Contract, approval: dict):
+    """The format problems of `approval.json`, its outcomes by criterion, and the exceptions that it asks for.
+
+    Format problems are the ones the approver can fix: version, verdict word, criteria outcomes and the shape
+    of the exceptions. Whether an exception may stand depends on the evidence, so `_approval_problems` checks it."""
+    problems, outcomes, asked = [], {}, {}
     if isinstance(approval.get("version"), bool) or approval.get("version") != VERSION:
         problems.append(f"{APPROVAL_NAME} version must be {VERSION}.")
     stated = approval.get("verdict")
     if _word(stated) not in ("approve", "changes needed"):
         problems.append(f'{APPROVAL_NAME} verdict {json.dumps(stated)} must be "approve" or "changes needed".')
-    elif verdict == "approve" and _word(stated) != "approve":
-        problems.append(f"{APPROVAL_NAME} says {stated}, but verdict.md says approve.")
     criteria = approval.get("criteria")
     if not isinstance(criteria, list):
         problems.append(f"{APPROVAL_NAME} criteria must list one outcome per criterion.")
         criteria = []
-    outcomes = {}
     for index, entry in enumerate(criteria):
         where = f"{APPROVAL_NAME} criteria[{index}]"
         if not isinstance(entry, dict):
@@ -547,11 +577,11 @@ def _approval_problems(contract: Contract, report: Report, approval, verdict: st
             problems.append(f"{where}.outcome {json.dumps(entry.get('outcome'))} must be satisfied or unsatisfied.")
         else:
             outcomes[name] = _word(entry["outcome"])
-    for name in contract.criterion_ids:
-        if name not in outcomes:
-            problems.append(f"{APPROVAL_NAME} has no outcome for criterion {name}.")
-        elif outcomes.get(name) == "unsatisfied":
-            unsatisfied.append(name)
+    problems += [
+        f"{APPROVAL_NAME} has no outcome for criterion {name}."
+        for name in contract.criterion_ids
+        if name not in outcomes
+    ]
     granted = approval.get("exceptions", [])
     if not isinstance(granted, list):
         problems.append(f"{APPROVAL_NAME} exceptions must be a list, one entry per exempted check.")
@@ -565,7 +595,7 @@ def _approval_problems(contract: Contract, report: Report, approval, verdict: st
         if check_id not in contract.check_ids:
             problems.append(f"{where} names unknown check {check_id}; name one blocked or inapplicable check.")
             continue
-        if check_id in exceptions:
+        if check_id in asked:
             problems.append(f"{APPROVAL_NAME} has two exceptions for check {check_id}.")
             continue
         missing = [
@@ -574,21 +604,49 @@ def _approval_problems(contract: Contract, report: Report, approval, verdict: st
         if missing:
             problems += [f"{where}.{name} must say why the check is exempt and what risk remains." for name in missing]
             continue
+        asked[check_id] = {"check": check_id, "reason": entry["reason"], "risk": entry["risk"]}
+    return problems, outcomes, asked
+
+
+def approval_file_problems(contract: Contract, path: Path) -> list[str]:
+    """The format problems of the approval file at `path`; empty for a well-formed one."""
+    if not path.exists():
+        return [f"{path} does not exist."]
+    problems: list[str] = []
+    approval = _read_json(path, MAX_REPORT_BYTES, problems)
+    if approval is None:
+        return problems or [f"{path} does not exist."]
+    return _check_approval(contract, approval)[0]
+
+
+def approval_verdict(path: Path) -> str:
+    """The approver's verdict in `approval.json`, in lower case: approve or changes needed. Else unknown."""
+    approval = _read_json(path, MAX_REPORT_BYTES, [])
+    stated = _word(approval.get("verdict")) if approval is not None else None
+    return stated if stated in ("approve", "changes needed") else "unknown"
+
+
+def _approval_problems(contract: Contract, report: Report, approval: dict):
+    """The problems of `approval.json`, the exceptions that it grants, and the criteria found unsatisfied."""
+    problems, outcomes, asked = _check_approval(contract, approval)
+    unsatisfied = [name for name in contract.criterion_ids if outcomes.get(name) == "unsatisfied"]
+    exceptions = {}
+    for check_id, entry in asked.items():
         status = report.statuses.get(check_id)
         if status == "failed":
             problems.append(f"Check {check_id} failed, and a failed check cannot have an exception.")
-            continue
-        if status == "passed":
+        elif status == "passed":
             problems.append(f"Check {check_id} passed, so it needs no exception.")
-            continue
-        exceptions[check_id] = {"check": check_id, "reason": entry["reason"], "risk": entry["risk"]}
+        else:
+            exceptions[check_id] = entry
     return problems, exceptions, unsatisfied
 
 
-def gate(contract: Contract, report: Report, approval_path: Path, verdict: str) -> tuple[str, list[str], list[dict]]:
+def gate(contract: Contract, report: Report, approval_path: Path) -> tuple[str, list[str], list[dict]]:
     """The effective verdict, the reasons that it is not the approver's, and the exceptions that stand.
 
-    Software can only lower an approval: a verdict other than approve stays changes needed."""
+    The approver's verdict is the one in `approval.json`. Software can only lower an approval: a verdict other
+    than approve stays changes needed."""
     reasons = list(report.problems)
     exceptions = {}
     explained = len(reasons)
@@ -600,7 +658,7 @@ def gate(contract: Contract, report: Report, approval_path: Path, verdict: str) 
             reasons.append(f"The approver wrote no {APPROVAL_NAME}.")
         unsatisfied = []
     else:
-        problems, exceptions, unsatisfied = _approval_problems(contract, report, approval, verdict)
+        problems, exceptions, unsatisfied = _approval_problems(contract, report, approval)
         reasons += problems
     for check_id in contract.check_ids:
         status = report.statuses.get(check_id)
@@ -610,9 +668,7 @@ def gate(contract: Contract, report: Report, approval_path: Path, verdict: str) 
             label = "blocked" if status == "blocked" else "not applicable"
             reasons.append(f"Required check {check_id} is {label} and has no exception.")
     reasons += [f"The approver found criterion {name} unsatisfied." for name in unsatisfied]
-    if verdict != "approve":
-        if verdict != "changes needed":
-            reasons.insert(0, "The verdict's first line is not `Verdict: approve` or `Verdict: changes needed`.")
+    if _word((approval or {}).get("verdict")) != "approve":
         # The approver's own changes needed stands; the reasons only explain the evidence.
         return "changes needed", reasons, list(exceptions.values())
     return ("changes needed" if reasons else "approve"), reasons, list(exceptions.values())

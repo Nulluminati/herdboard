@@ -9,17 +9,16 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Callable
 from pathlib import Path
 
-from . import activity, attachments, pi_extensions, sandbox
+from . import activity, attachments, findings, pi_extensions, sandbox
 from . import start as start_module
-from .config import AGENTS, LENSES, THINKING_LEVELS, paired_model, thinking_levels
+from .config import AGENTS, THINKING_LEVELS, paired_model, thinking_levels
 from .model import HerdboardError
 from .review import Reviewer, ReviewError
 from .start import NEW_REPO, REPOLESS, _lock, _read, _write, find_record, herdr, safe_key, state_dir
@@ -118,7 +117,7 @@ def launch_reviewer(
     split_from: str,
     direction: str,
     name: str,
-    output: str = "findings.md",
+    output: str = findings.NAME,
     also: tuple[str, ...] = (),
     store=None,
     ref: str | None = None,
@@ -136,7 +135,7 @@ def launch_reviewer(
     ]
     prompt = (
         f"Read {folder / 'request.md'} and do the review it asks for. "
-        f"Write your {'findings' if output == 'findings.md' else 'result'} to {folder / output}"
+        f"Write your {'findings' if output == findings.NAME else 'result'} to {folder / output}"
         + "".join(f" and {folder / name}" for name in also)
         + " and nowhere else."
     )
@@ -205,6 +204,20 @@ def reviewer_arguments(
     ]
 
 
+def findings_format(folder: Path) -> str:
+    """The end of a review request: where and how to write `findings.json`."""
+    return f"""Write your findings to `{folder / findings.NAME}` as one JSON object:
+
+{findings.EXAMPLE}
+
+{findings.RULES}
+
+Finish writing the complete findings file before you end your turn.
+Herdboard automatically delivers the findings path to the card's requesting agent after your turn ends.
+You do not need to run a command or send a notification to deliver the findings. Do not wait for another prompt.
+"""
+
+
 # The review instruction of a card review. A factory lens replaces it with its own focus.
 DEFAULT_FOCUS = "Review this change for bugs, security problems and missing tests."
 
@@ -250,29 +263,14 @@ Card {record["ref"]}: {card.title if card is not None else record["ref"]}
 {card_files}{focus or DEFAULT_FOCUS}
 Check that it does what the card asks.
 Read the surrounding code in the repository when you need context.
-A confirmed problem cites path:line and the observable failure or the concrete code path that shows it.
+A confirmed problem names its path and line and the observable failure or the concrete code path that shows it.
 You do not need to run the code to confirm a defect that the code itself shows.
-Put a concern that you cannot prove under Risks and questions.
-When you cannot run a test or inspect a screen, say exactly what you could not check under Verification limits.
+Put a concern that you cannot prove under questions.
+When you cannot run a test or inspect a screen, say exactly what you could not check under limits.
 A limit is not a finding, and it is not a successful check.
 Do not change any file in the repository.
 {REVIEW_COMMAND_RULES}{BROWSER_INSTRUCTIONS if browser else ""}{history_block}
-Write your findings to `{folder / "findings.md"}` in this format:
-
-    ## Confirmed problems
-    - [high|medium|low] path:line: problem. Suggested fix.
-
-    ## Risks and questions
-    - path:line: concern.
-
-    ## Verification limits
-    - What you could not check, and why.
-
-If you find nothing, write "No findings."
-Finish writing the complete findings file before you end your turn.
-Herdboard automatically delivers the findings path to the card's requesting agent after your turn ends.
-You do not need to run a command or send a notification to deliver the findings. Do not wait for another prompt.
-"""
+{findings_format(folder)}"""
 
 
 def repoless_request_text(card, record, folder: Path, files: list[dict], browser: bool = True) -> str:
@@ -297,21 +295,10 @@ Card {record["ref"]}: {card.title if card is not None else record["ref"]}
 {listing}{plan_line}Look for correctness, gaps, unsupported claims and missing steps.
 Read the files in the working folder when you need context.
 Do not change any file.
+Put a concern that you cannot prove under questions.
+If you cannot inspect something, say so under limits.
 {REVIEW_COMMAND_RULES}{BROWSER_INSTRUCTIONS if browser else ""}
-Write your findings to `{folder / "findings.md"}` in this format:
-
-    ## Confirmed problems
-    - [high|medium|low] path:line: problem. Suggested fix.
-
-    ## Risks and questions
-    - path:line: concern.
-
-If you find nothing, write "No findings."
-Finish writing the complete findings file before you end your turn.
-Herdboard automatically delivers the findings path to the card's requesting agent after your turn ends.
-You do not need to run a command or send a notification to deliver the findings. Do not wait for another prompt.
-If you cannot inspect something, state that limit in the findings.
-"""
+{findings_format(folder)}"""
 
 
 class AgentReviewer(Reviewer):
@@ -452,211 +439,93 @@ class AgentReviewer(Reviewer):
         }
 
 
-# The headings of a findings file, as `heading_text` gives them.
-FINDINGS_HEADINGS = {"confirmed problems", "risks and questions", "verification limits"}
-
-
 def _reviewer_status(pane: str) -> str | None:
     found = herdr("agent", "get", pane, tolerated=("agent_not_found", "pane_not_found"))
     return found["agent"].get("agent_status") if found else None
 
 
-def _wait_for_findings(findings: Path, pane: str, kind: str) -> None:
-    deadline = time.monotonic() + REVIEW_TIMEOUT_SECONDS
-    seen = False
-    while True:
-        status = _reviewer_status(pane)
+class OutputWatch:
+    """Watch a reviewer's pane until the reviewer leaves a valid output file.
+
+    `validate(path)` returns the problems of the file, and none for a valid one. A reviewer that ends its
+    turn with an invalid file, or with no file after Herdr saw it working, gets one repair prompt with the
+    problems. A second failure fails it. Herdr can report idle before a reviewer starts its first message,
+    so a missing file needs the working status first."""
+
+    def __init__(self, pane: str, path: Path, validate: Callable[[Path], list[str]], role: str):
+        self.pane, self.path, self.validate, self.role = pane, path, validate, role
+        self.seen = self.worked = self.repaired = False
+        # The file's size and time when the repair prompt went out: a change means a new answer.
+        self.before_repair = None
+
+    def _stamp(self):
+        try:
+            found = self.path.stat()
+        except OSError:
+            return None
+        return (found.st_size, found.st_mtime_ns)
+
+    def poll(self) -> bool | str:
+        """True for a valid file, False while the reviewer works, else the reason that it failed."""
+        status = _reviewer_status(self.pane)
         # Herdr can take a moment to detect a new agent, so only a reviewer that was seen can stop.
-        seen = seen or status is not None
-        if findings.exists() and status in (None, "idle", "done"):
-            return
-        if seen and status is None:
-            raise ReviewError(f"The {kind} reviewer stopped before it wrote {findings}", "review_failed")
+        self.seen = self.seen or status is not None
+        self.worked = self.worked or status == "working"
+        if status not in (None, "idle", "done"):
+            return False
+        if self.repaired and status is not None and not self.worked and self._stamp() == self.before_repair:
+            return False  # The reviewer has not taken up the repair prompt yet.
+        if self.path.exists():
+            problems = self.validate(self.path)
+            if not problems:
+                return True
+            if status is None and not self.seen:
+                return False  # A reviewer that Herdr has not detected yet may still write the file.
+            return self._repair(problems, status)
+        if self.seen and status is None:
+            return f"The {self.role} stopped before it wrote {self.path}"
+        if self.worked:
+            return self._repair([f"{self.path} does not exist."], status)
+        return False
+
+    def _repair(self, problems: list[str], status: str | None) -> bool | str:
+        """Send the one repair prompt and return False, or return the failure when the repair was sent."""
+        listed = " ".join(problems).replace("\n", " ")
+        if self.repaired or status is None:
+            if not self.path.exists():
+                return f"The {self.role} wrote no {self.path.name}, also after a repair prompt"
+            again = ", also after a repair prompt" if self.repaired else ""
+            return f"The {self.role} wrote an invalid {self.path.name}{again}: {listed}"
+        message = (
+            f"Your {self.path.name} at {self.path} is not valid: {listed} "
+            f"Write it again with every problem fixed, in the format that {self.path.parent / 'request.md'} "
+            "gives. Write it before you end your turn. Do not wait for another prompt."
+        )
+        try:
+            herdr("agent", "prompt", self.pane, message)
+        except HerdboardError as error:
+            return f"The repair prompt did not reach the {self.role}: {error}"
+        self.repaired, self.worked, self.before_repair = True, False, self._stamp()
+        return False
+
+
+def _wait_for_findings(path: Path, pane: str, kind: str) -> findings.Findings:
+    deadline = time.monotonic() + REVIEW_TIMEOUT_SECONDS
+    watch = OutputWatch(pane, path, findings.problems_of, f"{kind} reviewer")
+    while True:
+        result = watch.poll()
+        if result is True:
+            try:
+                return findings.load(path)
+            except findings.FindingsError as error:
+                raise ReviewError(f"The {kind} reviewer's {path.name} changed: {error}", "review_failed") from None
+        if result:
+            raise ReviewError(result, "review_failed")
         if time.monotonic() >= deadline:
             raise ReviewError(
                 f"The {kind} review did not finish in {REVIEW_TIMEOUT_SECONDS // 60} minutes", "review_failed"
             )
         time.sleep(POLL_SECONDS)
-
-
-# A byte order mark: an editor that writes "UTF-8 with BOM" puts this mark first. It is valid UTF-8,
-# so a read keeps it as the first character of the first line. herdboard ignores it, as it ignores `#`.
-BOM = "\ufeff"
-
-
-def heading_text(line: str) -> str:
-    """A heading's text without its `#`s, a byte order mark, `*` or `_` emphasis, spaces, trailing colon or case.
-
-    `## Confirmed problems:`, `# Confirmed problems` and `**Confirmed problems**` all give `confirmed problems`."""
-    return line.strip().lstrip("#" + BOM).strip(" \t*_").rstrip(":").strip(" \t*_").casefold()
-
-
-# The marks that may follow a findings section's name in a heading: `## Confirmed problems.`.
-_HEADING_SUFFIXES = " (:-,.,!?;\u2013\u2014"
-# The marks that may end a plain line after the name. More words after the name make it prose.
-_PLAIN_SUFFIXES = (".", ",", "!", "?", ";")
-
-
-def opens_heading(line: str, heading: str) -> bool:
-    """True when a heading line names the `heading` section, alone or with more words after it.
-
-    `## Confirmed problems (2)`, `## Confirmed problems found` and `## Confirmed problems, must fix`
-    all open "Confirmed problems". A trailing `.,!?;` after the name does not get in the way."""
-    text, name = heading_text(line), heading.casefold()
-    return text == name or text.startswith(tuple(name + mark for mark in _HEADING_SUFFIXES))
-
-
-def opens_alone(line: str, heading: str) -> bool:
-    """True when a plain line is the `heading` name alone, or the name with one trailing mark.
-
-    `Verification limits` and `Verification limits.` are headings. A wrapped line with more words,
-    such as `Confirmed problems from round 1 may return.`, is prose: it stays inside its section."""
-    text, name = heading_text(line), heading.casefold()
-    return text == name or (text.startswith(name) and text[len(name) :] in _PLAIN_SUFFIXES)
-
-
-def _names_findings(line: str) -> bool:
-    return any(opens_heading(line, heading) for heading in FINDINGS_HEADINGS)
-
-
-def _marked(line: str) -> bool:
-    """True for a line that carries a heading's mark: a `#`, or bold or italic emphasis.
-
-    A `* ` list mark is a bullet, not emphasis: a finding that starts with a section name is no heading."""
-    text = line.lstrip()
-    return text.startswith(("#", "**", "__", "*", "_")) and not text.startswith("* ")
-
-
-def is_section_heading(line: str) -> bool:
-    """A section boundary: a `## ` heading, a findings section's heading at any level or in bold,
-    or a lens's `# <lens>` heading in a merged round file.
-
-    A plain line is a heading only as a findings name alone or with one trailing mark, so a wrapped
-    detail line `Confirmed problems from round 1 may return.` stays inside its section.
-    A `#` note, a `### Detail` line and a bold note stay inside their section too."""
-    line = line.lstrip(BOM)
-    if line.startswith("## "):
-        return True
-    if line.startswith("# "):
-        words = line[2:].split()
-        return (bool(words) and words[0] in LENSES) or _names_findings(line)
-    if _marked(line):
-        return _names_findings(line)
-    return any(opens_alone(line, heading) for heading in FINDINGS_HEADINGS)
-
-
-# A list item: optional indentation, a `-`, `*` or `+` mark or a number with `.` or `)`, then a space.
-_LIST_ITEM = re.compile(r"([ \t]*)(?:[-*+]|\d+[.)])[ \t]+(.*)")
-
-
-def list_item(line: str) -> tuple[int, str] | None:
-    """The indentation and text of a list item line. None for another line.
-
-    The indentation counts columns, as Markdown does: a tab advances to the next multiple of 4, so a tab
-    and four spaces are one level. The text comes from the original line, so its tabs stay as they are.
-    `**Note**` and `*Note:*` are emphasis, not list items: a list mark needs a space after it."""
-    match = _LIST_ITEM.fullmatch(line)
-    if match is None:
-        return None
-    expanded = line.expandtabs(4)
-    return (len(expanded) - len(expanded.lstrip(" ")), match.group(2))
-
-
-class FindingBullets:
-    """Picks the findings out of the list items of one section.
-
-    The first item sets the list's level. A deeper item is a detail of the finding above it, not a finding.
-    A reviewer may indent the whole list, or number it, so the level is not always 0."""
-
-    def __init__(self) -> None:
-        self.level: int | None = None
-
-    def is_finding(self, line: str) -> bool:
-        item = list_item(line)
-        if item is None:
-            return False
-        if self.level is None:
-            self.level = item[0]
-        return item[0] <= self.level and not is_none_bullet(line)
-
-
-def is_none_bullet(line: str) -> bool:
-    """A reviewer may write "- None." in an empty section. It is not a finding.
-
-    The word can be in `*` or `_` emphasis: `- **None.**`, `- **None**.` and `- _none_` are the same bullet.
-    Any list mark is the same: `* None.` and `1. None.` are none bullets too."""
-    item = list_item(line)
-    text = item[1] if item else line[2:]
-    return text.strip(" \t*_").rstrip(".").strip(" \t*_").casefold() == "none"
-
-
-def _fence(line: str) -> str | None:
-    """The fence that opens a code block on this line: three or more backticks or tildes. None for another line."""
-    text = line.strip().lstrip(BOM)
-    for mark in ("`", "~"):
-        fence = text[: len(text) - len(text.lstrip(mark))]
-        # Backticks after a backtick fence make the line inline code, not a fence.
-        if len(fence) >= 3 and not (mark == "`" and "`" in text[len(fence) :]):
-            return fence
-    return None
-
-
-def _closes(line: str, fence: str) -> bool:
-    """True for a line of only the fence's character, at least as long as the fence."""
-    text = line.strip()
-    return len(text) >= len(fence) and not text.strip(fence[0])
-
-
-def open_fence(text: str) -> str | None:
-    """The fence that the text leaves open at its end, else None.
-
-    In one text, a fence that never closes hides no finding. But lens texts merge into one findings file,
-    where a lens's open fence would run to the next lens's closing fence and hide everything between,
-    the next lens's findings included."""
-    open_fence = None
-    for line in text.splitlines():
-        if open_fence is None:
-            open_fence = _fence(line)
-        elif _closes(line, open_fence):
-            open_fence = None
-    return open_fence
-
-
-def close_open_fence(text: str) -> str:
-    """The text with a closing line for the fence that it leaves open at its end."""
-    fence = open_fence(text)
-    return f"{text}\n{fence}" if fence else text
-
-
-def unfenced_lines(text: str) -> Iterator[str]:
-    """The lines of a findings text that are outside its fenced code blocks.
-
-    A diff or a shell result in a code block has `- ` and `#` lines that are not findings or headings.
-    A fence that never closes opens no code block, so it hides no finding."""
-    lines = text.splitlines()
-    index = 0
-    while index < len(lines):
-        fence = _fence(lines[index])
-        close = fence and next((i for i in range(index + 1, len(lines)) if _closes(lines[i], fence)), None)
-        if close:
-            index = close + 1
-            continue
-        yield lines[index]
-        index += 1
-
-
-def _count_findings(findings: Path) -> int:
-    """The list items of the findings, at each section's list level.
-
-    The lines under Verification limits, a "- None." line and a nested detail line are not findings."""
-    count, limits, bullets = 0, False, FindingBullets()
-    for line in unfenced_lines(findings.read_text(encoding="utf-8", errors="replace")):
-        if is_section_heading(line):
-            limits, bullets = opens_heading(line, "Verification limits"), FindingBullets()
-            continue
-        if not limits and bullets.is_finding(line):
-            count += 1
-    return count
 
 
 def _forget(ref: str, folder: Path, reviewed: dict | None = None) -> dict | None:
@@ -691,33 +560,34 @@ def wait(store, ref, folder: Path, writer=None, config_file: Path | None = None)
         print(f"herdboard: cannot read the agent review in {folder}: {error}", file=sys.stderr)
         return 1
     folder, pane, kind = Path(folder), review["pane_id"], review["kind"]
-    findings = folder / "findings.md"
+    path = folder / findings.NAME
     try:
-        _wait_for_findings(findings, pane, kind)
+        found = _wait_for_findings(path, pane, kind)
         error = None
     except HerdboardError as failure:
-        error = failure
+        found, error = None, failure
     try:
         herdr("pane", "close", pane, tolerated=("pane_not_found",))
     except HerdboardError as failure:
         print(f"herdboard: cannot close the reviewer pane {pane}: {failure}", file=sys.stderr)
     # Only ready findings make the card reviewed; a review from before heads were saved has none.
-    reviewed = {"head": review["head"], "findings": str(findings)} if error is None and review.get("head") else None
+    reviewed = {"head": review["head"], "findings": str(path)} if error is None and review.get("head") else None
     record = _forget(ref, folder, reviewed)
     if record is None:
         return 0  # The card was finished during the review.
     delivery_error = None
+    counts = f"{found.confirmed} problems, {len(found.questions)} questions" if found else ""
     if error is None:
-        activity.append(
-            store, ref, f"Agent review by {kind} done: {_count_findings(findings)} findings. {findings}", "herdboard"
-        )
+        activity.append(store, ref, f"Agent review by {kind} done: {counts}. {path}", "herdboard")
         message = (
-            f"An agent review of this card by {kind} is ready: {findings}. Read it. "
+            f"An agent review of this card by {kind} is ready: {path}. Read it. "
+            "It is JSON: problems are confirmed problems, questions are concerns that the reviewer cannot prove, "
+            f"and limits are what the reviewer could not check. {findings.NUMBERING} "
             "Answer with one table: | # | Description | Severity | Agree/Disagree | Reasoning |. "
-            "Give one row for each finding. "
+            "Give one row for each finding, with its number in #. "
             "In Description, describe the finding briefly in your own words: say what the problem is. "
             "Do not give only the finding's name or number. "
-            "In Severity, give the reviewer's severity, or question for a risk or question. "
+            "In Severity, give the reviewer's severity, or question for a question. "
             "In Reasoning, say why you agree or disagree. "
             f"Record your answer with {start_module.herdboard_command(config_file)} log {ref}. "
             "Do not change any code. Wait for the user to decide what to fix."
@@ -747,7 +617,7 @@ def wait(store, ref, folder: Path, writer=None, config_file: Path | None = None)
         except (HerdboardError, OSError, subprocess.TimeoutExpired) as failure:
             print(f"herdboard: cannot prompt the card's agent: {failure}", file=sys.stderr)
             delivery_error = failure
-            activity.append(store, ref, f"Agent review delivery failed: {findings}. {failure}", "herdboard")
+            activity.append(store, ref, f"Agent review delivery failed: {path}. {failure}", "herdboard")
     else:
         print(f"herdboard: {error}", file=sys.stderr)
         activity.append(store, ref, f"Agent review failed: {error}", "herdboard")
@@ -758,10 +628,10 @@ def wait(store, ref, folder: Path, writer=None, config_file: Path | None = None)
             print(f"herdboard: cannot open Hunk: {failure}", file=sys.stderr)
             activity.append(store, ref, f"Hunk did not open after the agent review: {failure}", "herdboard")
     if delivery_error is not None:
-        _notify(f"Agent review of {ref} delivery failed", f"{findings}. {delivery_error}")
+        _notify(f"Agent review of {ref} delivery failed", f"{path}. {delivery_error}")
         return 1
     if error is None:
-        _notify(f"Agent review of {ref} done", f"{_count_findings(findings)} findings. {findings}")
+        _notify(f"Agent review of {ref} done", f"{counts}. {path}")
         return 0
     _notify(f"Agent review of {ref} failed", str(error))
     return 1

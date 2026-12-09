@@ -105,6 +105,35 @@ class ContractTests(unittest.TestCase):
             with self.subTest(words=words):
                 self.assertIn(words, self.refused(plan(value)))
 
+    def test_lenses_choose_the_factory_lenses(self):
+        parsed = self.parse(plan(contract(lenses=["security", "code"])))
+        self.assertEqual(parsed.lenses, ("security", "code"))
+        self.assertEqual(parsed.to_dict()["lenses"], ["security", "code"])
+        self.assertEqual(verification.Contract.from_dict(parsed.to_dict()), parsed)
+        # Without the key, the contract and its digest stay as they were: every lens runs.
+        self.assertIsNone(self.parse(plan()).lenses)
+        self.assertNotIn("lenses", self.parse(plan()).to_dict())
+
+    def test_invalid_lenses(self):
+        for value, words in (
+            ([], "lenses must list at least one lens"),
+            ("code", "lenses must list at least one lens"),
+            (["code", "perf"], "unknown lens perf"),
+            (["code", "code"], "duplicate lens code"),
+            ([3], "unknown lens 3"),
+        ):
+            with self.subTest(value=value):
+                self.assertIn(words, self.refused(plan(contract(lenses=value))))
+
+    def test_a_review_lenses_line_without_the_lenses_key_is_invalid(self):
+        text = plan().replace("- A decision.", "- A decision.\n- Review lenses: security, code")
+        message = self.refused(text)
+        self.assertIn("Review lenses", message)
+        self.assertIn('"lenses"', message)
+        # With the key, the line is only prose.
+        text = plan(contract(lenses=["code"])).replace("- A decision.", "- A decision.\nReview lenses: code")
+        self.assertEqual(self.parse(text).lenses, ("code",))
+
     def test_the_error_says_how_to_fix_the_plan(self):
         message = self.refused("# Plan\n", "verification_plan_required")
         self.assertIn("Update the plan", message)
@@ -398,14 +427,14 @@ class GateTests(EvidenceTestCase):
         self.approver = self.root / "run" / "approver"
         self.approver.mkdir(parents=True)
 
-    def gate(self, verdict="approve", value=None, results=None, raw=None):
+    def gate(self, value=None, results=None, raw=None):
         self.report(results=results)
         report = self.validate()
         if raw is not None:
             (self.approver / "approval.json").write_text(raw)
         elif value is not False:
             (self.approver / "approval.json").write_text(json.dumps(approval() if value is None else value))
-        return verification.gate(self.contract, report, self.approver / "approval.json", verdict)
+        return verification.gate(self.contract, report, self.approver / "approval.json")
 
     def test_valid_evidence_and_approval_stand(self):
         effective, reasons, accepted = self.gate()
@@ -413,9 +442,9 @@ class GateTests(EvidenceTestCase):
         self.assertEqual(accepted, [])
 
     def test_changes_needed_is_never_upgraded(self):
-        effective, reasons, _ = self.gate("changes needed", approval("changes needed"))
+        effective, reasons, _ = self.gate(approval("changes needed"))
         self.assertEqual((effective, reasons), ("changes needed", []))
-        self.assertEqual(self.gate("unknown")[0], "changes needed")
+        self.assertEqual(self.gate(approval("Approved"))[0], "changes needed")
 
     def test_an_approver_that_writes_approve_falsely(self):
         bad = [result("unit", "failed"), result("live", evidence=["live.txt"])]
@@ -427,7 +456,6 @@ class GateTests(EvidenceTestCase):
         for options, words in (
             ({"value": False}, "no approval.json"),
             ({"raw": "{ nope"}, "not valid JSON"),
-            ({"value": approval("changes needed")}, "approval.json says changes needed"),
             ({"value": approval(version=2)}, "version"),
             ({"value": approval(criteria=[approval()["criteria"][0]])}, "no outcome for criterion AC2"),
             (
@@ -459,7 +487,7 @@ class GateTests(EvidenceTestCase):
         )
         value = approval(criteria=[{"id": "AC10", "outcome": "satisfied"}, {"id": "AC10", "outcome": "satisfied"}])
         (self.approver / "approval.json").write_text(json.dumps(value))
-        effective, reasons, _ = verification.gate(colliding, report, self.approver / "approval.json", "approve")
+        effective, reasons, _ = verification.gate(colliding, report, self.approver / "approval.json")
         self.assertEqual(effective, "changes needed")
         joined = " | ".join(reasons)
         self.assertIn("two outcomes for criterion AC10", joined)
@@ -483,10 +511,9 @@ class GateTests(EvidenceTestCase):
         self.assertEqual(effective, "changes needed")
         self.assertEqual(reasons, ["The approver found criterion AC2 unsatisfied."])
 
-    def test_a_disagreeing_or_unknown_word_is_named_as_written(self):
+    def test_the_verdict_comes_from_the_approval_and_an_unknown_word_is_named_as_written(self):
         effective, reasons, _ = self.gate(value=approval("Changes Needed"))
-        self.assertEqual(effective, "changes needed")
-        self.assertIn("approval.json says Changes Needed, but verdict.md says approve.", reasons)
+        self.assertEqual((effective, reasons), ("changes needed", []))
         _, reasons, _ = self.gate(value=approval("Approved"))
         self.assertIn('approval.json verdict "Approved" must be "approve" or "changes needed".', reasons)
         criteria = [{**approval()["criteria"][0], "outcome": "Met"}, approval()["criteria"][1]]
@@ -549,3 +576,55 @@ class GateTests(EvidenceTestCase):
         effective, reasons, _ = self.gate(value=approval(criteria=criteria, exceptions=[good]), results=blocked)
         self.assertEqual(effective, "changes needed")
         self.assertIn("The approver found criterion AC1 unsatisfied.", reasons)
+
+    def test_the_approval_verdict_is_read_from_the_file(self):
+        path = self.approver / "approval.json"
+        self.assertEqual(verification.approval_verdict(path), "unknown")
+        path.write_text(json.dumps(approval("Approve")))
+        self.assertEqual(verification.approval_verdict(path), "approve")
+        path.write_text(json.dumps(approval("Changes needed")))
+        self.assertEqual(verification.approval_verdict(path), "changes needed")
+        path.write_text("{ nope")
+        self.assertEqual(verification.approval_verdict(path), "unknown")
+
+
+class ApprovalFormatTests(unittest.TestCase):
+    """The format problems of approval.json: the approver can fix them, so they get a repair prompt."""
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.path = self.root / "approval.json"
+        self.contract = verification.Contract.from_dict(CONTRACT)
+
+    def problems(self, value):
+        self.path.write_text(value if isinstance(value, str) else json.dumps(value))
+        return verification.approval_file_problems(self.contract, self.path)
+
+    def test_a_valid_approval_has_no_format_problem(self):
+        self.assertEqual(self.problems(approval()), [])
+        self.assertEqual(self.problems(approval("changes needed")), [])
+
+    def test_format_problems(self):
+        good = {"check": "live", "reason": "No display.", "risk": "Not checked live."}
+        for value, words in (
+            ("{ nope", "not valid JSON"),
+            ("[]", "must be one JSON object"),
+            (approval(version=2), "version must be 1"),
+            (approval("Approved"), 'verdict "Approved"'),
+            (approval(criteria=[approval()["criteria"][0]]), "no outcome for criterion AC2"),
+            (approval(criteria=[{"id": "AC1", "outcome": "maybe"}, approval()["criteria"][1]]), "outcome"),
+            (approval(exceptions="all"), "exceptions must be a list"),
+            (approval(exceptions=[{**good, "check": "nope"}]), "unknown check nope"),
+            (approval(exceptions=[{**good, "risk": ""}]), "exceptions[0].risk"),
+            (approval(exceptions=[good, good]), "two exceptions for check live"),
+        ):
+            with self.subTest(words=words):
+                self.assertIn(words, " | ".join(self.problems(value)))
+
+    def test_evidence_problems_are_not_format_problems(self):
+        # An exception for a check that passed or failed depends on the builder's evidence: no repair fixes it.
+        self.assertEqual(self.problems(approval(exceptions=[{"check": "unit", "reason": "x", "risk": "y"}])), [])
+        self.assertEqual(
+            verification.approval_file_problems(self.contract, self.root / "none.json"),
+            [f"{self.root / 'none.json'} does not exist."],
+        )

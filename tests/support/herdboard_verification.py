@@ -48,12 +48,15 @@ def block(value, label="herdboard-verification") -> str:
 
 
 def plan(value=None, lenses: str | None = None) -> str:
-    """A plan with the standard headings and one contract block under Testing."""
-    lines = ["# Plan: test", "", "## Goal", "A goal.", "", "## Decisions", "- A decision."]
+    """A plan with the standard headings and one contract block under Testing.
+    `lenses`, such as "security, code", goes into the contract's `lenses` key."""
+    if value is None:
+        value = CONTRACT
     if lenses:
-        lines.append(f"Review lenses: {lenses}")
+        value = {**value, "lenses": [name.strip() for name in lenses.split(",")]}
+    lines = ["# Plan: test", "", "## Goal", "A goal.", "", "## Decisions", "- A decision."]
     lines += ["", "## Steps", "1. A step.", "", "## Testing", "", "- AC1: the change works.", ""]
-    text = "\n".join(lines) + "\n" + block(CONTRACT if value is None else value)
+    text = "\n".join(lines) + "\n" + block(value)
     return text + "\n## Out of scope\nNothing.\n\n## Open questions\nNone.\n"
 
 

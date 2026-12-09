@@ -13,12 +13,15 @@ from herdboard import activity, agent_review, attachments, factory, pi_extension
 from herdboard.config import Config
 from herdboard.linear_states import refuse
 from herdboard.model import HerdboardError
+from support.herdboard_agent_review import NO_FINDINGS, findings_text
 from support.herdboard_cli import CliTestCase
 from support.herdboard_merge import GitHerdr, MergeTestCase
 from support.herdboard_verification import CONTRACT, approval, contract, result, write_report
 from support.herdboard_verification import plan as verified_plan
 
 REQUEST = re.compile(r"Read (\S+)/request\.md")
+BUG = findings_text(problems=[{"severity": "high", "path": "a.txt", "line": 1, "problem": "A bug.", "fix": "Fix it."}])
+QUESTION = findings_text(problems=[], questions=[{"path": "a.txt", "line": 1, "concern": "Why?"}])
 
 
 class FactoryHerdr(GitHerdr):
@@ -28,9 +31,12 @@ class FactoryHerdr(GitHerdr):
     def __init__(self, root):
         super().__init__(root)
         self.reviewers = {}
+        # The findings.json text of each lens; a lens without one writes no findings.
         self.findings = {}
-        self.verdict = "Verdict: approve\n\n## Plan steps not done\nNone.\n"
-        # The approver's approval.json; None writes none.
+        # The text that a lens (or "approver") writes after its repair prompt.
+        self.repaired = {}
+        self.verdict = "## Acceptance\nAll criteria are met.\n"
+        # The approver's approval.json; None writes none, and a str is written as it is.
         self.approval = approval()
         # Called when the approver writes its files, to play changes during the approval.
         self.on_approve = None
@@ -94,13 +100,12 @@ class FactoryHerdr(GitHerdr):
                 if reviewer["lens"] == "approver":
                     (reviewer["folder"] / "verdict.md").write_text(self.verdict)
                     if self.approval is not None:
-                        (reviewer["folder"] / "approval.json").write_text(json.dumps(self.approval))
+                        text = self.approval if isinstance(self.approval, str) else json.dumps(self.approval)
+                        (reviewer["folder"] / "approval.json").write_text(text)
                     if self.on_approve:
                         self.on_approve()
                 else:
-                    (reviewer["folder"] / "findings.md").write_text(
-                        self.findings.get(reviewer["lens"], "No findings.\n")
-                    )
+                    (reviewer["folder"] / "findings.json").write_text(self.findings.get(reviewer["lens"], NO_FINDINGS))
             return self.reply(argv, {"agent": {"agent_status": state, "pane_id": args[2]}})
         if operation == "agent get" and self.agent and args[2].endswith(":p1"):
             self.calls.append(args)
@@ -108,6 +113,16 @@ class FactoryHerdr(GitHerdr):
             if status is None:
                 return self.reply(argv, error="agent_not_found")
             return self.reply(argv, {"agent": {"agent_status": status, "pane_id": args[2]}})
+        if operation == "agent prompt" and args[2] in self.reviewers:
+            # A repair prompt to a lens reviewer or the approver.
+            self.calls.append(args)
+            lens = self.reviewers[args[2]]["lens"]
+            if lens in self.repaired:
+                if lens == "approver":
+                    self.approval = self.repaired[lens]
+                else:
+                    self.findings[lens] = self.repaired[lens]
+            return self.reply(argv, {"type": "ok"})
         if operation == "agent prompt":
             self.calls.append(args)
             self.prompts.append(args[3])
@@ -157,7 +172,7 @@ class FactoryTestCase(MergeTestCase):
     def write_evidence(self, results=None, **changes):
         """The builder's evidence for the current commit, by default a pass for each check of CONTRACT."""
         head = self.git(self.worktree, "rev-parse", "HEAD")
-        digest = verification.Contract.from_dict(CONTRACT).digest
+        digest = verification.Contract.from_dict(self.state()["contract"]).digest
         return write_report(self.folder / "evidence", self.folder.name, digest, head, results, **changes)
 
     def builder_fixes(self, commit=True):
@@ -191,19 +206,14 @@ class FactoryTestCase(MergeTestCase):
 
 
 class LensTests(FactoryTestCase):
-    def test_parse_lenses(self):
-        every = ("security", "ux", "ui", "code")
-        for text, expected in (
-            (None, every),
-            ("# Plan\n\n## Decisions\n- Something.\n", every),
-            ("## Decisions\nReview lenses: security, code\n", ("security", "code")),
-            ("## Decisions\n- Review lenses: code, security\n", ("security", "code")),
-            ("## Decisions\n* review LENSES: UX, Code.\n", ("ux", "code")),
-            ("## Decisions\n- Review lenses: perf, docs\n", every),
-            ("## Decisions\n- Review lenses: `security`, speed\n", ("security",)),
-        ):
-            with self.subTest(text=text):
-                self.assertEqual(factory.parse_lenses(text), expected)
+    def test_the_lenses_come_from_the_preset_then_the_contract(self):
+        run = factory.default_run(Config())
+        self.assertEqual(factory.run_lenses(run, {}), ("security", "ux", "ui", "code"))
+        self.assertEqual(factory.run_lenses(run, {"contract": CONTRACT}), ("security", "ux", "ui", "code"))
+        state = {"contract": contract(lenses=["code", "security"])}
+        self.assertEqual(factory.run_lenses(run, state), ("code", "security"))
+        preset = dataclasses.replace(run, lenses_on=("ux",))
+        self.assertEqual(factory.run_lenses(preset, state), ("ux",))
 
     def test_lens_kind_comes_from_the_config_as_is(self):
         config = Config()
@@ -218,194 +228,6 @@ class LensTests(FactoryTestCase):
         self.assertEqual(factory.approver_kind(config, "codex"), "claude")
         config.factory_approver = "codex"
         self.assertEqual(factory.approver_kind(config, "claude"), "codex")
-
-    def test_count_confirmed_counts_only_confirmed_problems(self):
-        text = (
-            "## Confirmed problems\n- [high] a.py:1: bug.\n- [low] a.py:2: style.\n\n"
-            "## Risks and questions\n- a.py:3: why?\n"
-        )
-        self.assertEqual(factory.count_confirmed(text), 2)
-        self.assertEqual(factory.count_questions(text), 1)
-        self.assertEqual(factory.count_confirmed("## Risks and questions\n- a.py:3: why?\n"), 0)
-        self.assertEqual(factory.count_confirmed("No findings.\n"), 0)
-        # A reviewer may write "- None." in an empty section.
-        self.assertEqual(factory.count_questions("## Confirmed problems\n- None.\n## Risks and questions\n- None\n"), 0)
-        self.assertEqual(factory.count_confirmed("## Confirmed problems\n- none.\n"), 0)
-        # A reviewer may put the word in emphasis.
-        emphasised = "## Confirmed problems\n- **None.**\n\n## Risks and questions\n- _none_\n"
-        self.assertEqual(factory.count_confirmed(emphasised), 0)
-        self.assertEqual(factory.count_questions(emphasised), 0)
-        merged = "# security (codex)\n\n" + text + "\n# code (pi)\n\n## Confirmed problems\n- [low] b.py:1: x.\n"
-        self.assertEqual(factory.count_confirmed(merged), 3)
-        # A "#" line that is not a section heading, such as a note or a shell comment, does not end the section.
-        noted = "## Confirmed problems\n- [high] a.py:1: bug.\n# Note: see below\n- [low] a.py:2: style.\n"
-        self.assertEqual(factory.count_confirmed(noted), 2)
-        self.assertEqual(factory.count_confirmed("## Confirmed problems\n- a\n### Detail\n- b\n"), 2)
-        # A verification limit is not a finding: the builder gets no round for it.
-        limits = text + "\n## Verification limits\n- The tests could not run in the sandbox.\n"
-        self.assertEqual((factory.count_confirmed(limits), factory.count_questions(limits)), (2, 1))
-
-    def test_a_code_fence_after_a_byte_order_mark_hides_its_findings(self):
-        text = (
-            "\ufeff```markdown\n## Confirmed problems\n- a.py:1: bug.\n```\n\n## Confirmed problems\n- a.py:2: bug.\n"
-        )
-        self.assertEqual(factory.count_confirmed(text), 1)
-
-    def test_count_confirmed_accepts_other_bullet_styles(self):
-        for bullet in ("* ", "+ ", "1. ", "2) ", "  - ", "\t- "):
-            with self.subTest(bullet=bullet):
-                text = f"## Confirmed problems\n{bullet}[high] a.py:1: bug.\n\n"
-                text += f"## Risks and questions\n{bullet}a.py:2: why?\n"
-                self.assertEqual((factory.count_confirmed(text), factory.count_questions(text)), (1, 1))
-        numbered = "## Confirmed problems\n1. [high] a.py:1: bug.\n2. [low] a.py:2: style.\n1. None.\n"
-        self.assertEqual(factory.count_confirmed(numbered), 2)
-
-    def test_a_nested_bullet_is_part_of_its_finding(self):
-        text = (
-            "## Confirmed problems\n1. [high] a.py:1: bug.\n   - Proof: the test fails.\n   - Fix: drop it.\n"
-            "2. [low] a.py:2: style.\n\n## Risks and questions\n  - a.py:3: why?\n    - detail\n  - a.py:4: how?\n"
-        )
-        self.assertEqual((factory.count_confirmed(text), factory.count_questions(text)), (2, 2))
-
-    def test_a_tab_and_four_spaces_are_the_same_indentation(self):
-        # Markdown advances a tab to the next multiple of 4 columns, so a tab and four spaces are one level.
-        tab_then_spaces = (
-            "## Confirmed problems\n\t- [high] a.py:1: the check is skipped for an empty list.\n"
-            "    - [high] b.py:2: the retry has no timeout.\n"
-        )
-        self.assertEqual(factory.count_confirmed(tab_then_spaces), 2)
-        # A detail line indented with a tab is deeper than a finding indented with two spaces.
-        spaces_then_tab = (
-            "## Confirmed problems\n  - [high] a.py:1: the check is skipped for an empty list.\n"
-            "\t- a nested detail of the finding above.\n"
-        )
-        self.assertEqual(factory.count_confirmed(spaces_then_tab), 1)
-
-    def test_an_emphasis_or_rule_line_is_not_a_bullet(self):
-        text = "## Confirmed problems\n*Note:* none of these block.\n**a.py:1** looks odd.\n- [high] a.py:2: bug.\n"
-        self.assertEqual(factory.count_confirmed(text), 1)
-
-    def test_a_line_inside_a_code_fence_is_not_counted(self):
-        text = (
-            "## Confirmed problems\n- [high] src/api.py:41: the retry drops the last attempt.\n\n"
-            "```diff\n-    for attempt in range(attempts):\n+    for attempt in range(attempts - 1):\n```\n\n"
-            "## Risks and questions\n- src/api.py:60: is the timeout per attempt?\n\n"
-            "~~~\n- a list in a shell result\n## Confirmed problems\n- not a finding\n~~~\n\n"
-            "## Verification limits\n- Could not run the tests.\n"
-        )
-        self.assertEqual((factory.count_confirmed(text), factory.count_questions(text)), (1, 1))
-        # A fence that never closes hides no finding: the builder still gets its round.
-        unclosed = "## Confirmed problems\n- a.py:1: bug.\n```\n- a.py:2: bug.\n"
-        self.assertEqual(factory.count_confirmed(unclosed), 2)
-
-    def test_count_confirmed_accepts_other_heading_styles(self):
-        for confirmed, risks in [
-            ("## Confirmed problems:", "## Risks and questions:"),
-            ("# Confirmed problems", "# Risks and questions"),
-            ("**Confirmed problems**", "**Risks and questions**"),
-            ("**Confirmed problems:**", "**Risks and questions:**"),
-            ("##Confirmed problems", "##Risks and questions"),
-            ("### Confirmed Problems", "### Risks and Questions"),
-            ("## __Confirmed problems__", "## __Risks and questions__"),
-        ]:
-            with self.subTest(heading=confirmed):
-                text = f"{confirmed}\n- [high] src/app.py:12: injection\n\n{risks}\n- src/app.py:20: unclear\n"
-                self.assertEqual(factory.count_confirmed(text), 1)
-                self.assertEqual(factory.count_questions(text), 1)
-
-    def test_a_heading_with_a_count_or_more_words_opens_its_section(self):
-        for confirmed, risks in [
-            ("## Confirmed problems (2)", "## Risks and questions (1)"),
-            ("## Confirmed problems found", "## Risks and questions to answer"),
-            ("## Confirmed Problems - must fix", "## Risks and Questions - check these"),
-            ("## Confirmed problems \u2014 must fix", "## Risks and questions \u2013 check"),
-            ("## Confirmed problems(2)", "## Risks and questions: 1"),
-        ]:
-            with self.subTest(heading=confirmed):
-                text = f"{confirmed}\n- [high] a.py:1: bug.\n- [low] a.py:2: leak.\n\n{risks}\n- a.py:3: why?\n"
-                self.assertEqual((factory.count_confirmed(text), factory.count_questions(text)), (2, 1))
-        # A heading that only starts with the same letters is another section.
-        self.assertEqual(factory.count_confirmed("## Confirmed problemsets\n- a.py:1: bug.\n"), 0)
-
-    def test_a_byte_order_mark_does_not_hide_the_first_heading(self):
-        findings = (
-            "\ufeff## Confirmed problems\n- [high] a.py:1: bug.\n- [low] a.py:2: leak.\n\n"
-            "## Risks and questions\n- a.py:3: why?\n"
-        )
-        self.assertEqual((factory.count_confirmed(findings), factory.count_questions(findings)), (2, 1))
-        # The agent review count and the factory count agree on the same file.
-        path = self.root / "findings.md"
-        path.write_text("\ufeff## Confirmed problems\n- [high] a.py:1: bug.\n- [low] a.py:2: leak.\n", encoding="utf-8")
-        self.assertEqual(agent_review._count_findings(path), 2)
-        # A heading with more words after the name still opens its section.
-        self.assertEqual(
-            factory.count_confirmed("\ufeff## Confirmed problems (2)\n- a.py:1: bug.\n- a.py:2: leak.\n"), 2
-        )
-        self.assertEqual(factory.count_questions("\ufeff## Risks and questions: 1\n- a.py:3: why?\n"), 1)
-
-    def test_a_wrapped_line_that_starts_with_a_section_name_is_prose(self):
-        risks = (
-            "## Risks and questions\n- a.py:1: is the timeout per attempt?\n"
-            "  Confirmed problems from round 1 may return.\n- a.py:2: is the retry safe?\n"
-        )
-        self.assertEqual((factory.count_confirmed(risks), factory.count_questions(risks)), (0, 2))
-        confirmed = (
-            "## Confirmed problems\n- [high] a.py:1: bug.\n  Verification limits: not run.\n- [low] a.py:2: leak.\n"
-        )
-        self.assertEqual(factory.count_confirmed(confirmed), 2)
-        # A plain line is a heading as the name alone, or with one trailing mark.
-        self.assertEqual(factory.count_confirmed("Confirmed problems\n- a.py:1: bug.\n"), 1)
-        self.assertEqual(factory.count_confirmed("Confirmed problems.\n- a.py:1: bug.\n"), 1)
-        self.assertEqual(factory.count_confirmed("Confirmed problems (2)\n- a.py:1: bug.\n"), 0)
-        limits = "## Confirmed problems\n- a.py:1: bug.\nVerification limits:\n- The tests could not run.\n"
-        self.assertEqual(factory.count_confirmed(limits), 1)
-        # A `*` bullet is a finding, not an emphasised heading: it does not open a section.
-        bullet = "## Risks and questions\n- a.py:1: why?\n* Confirmed problems (2)\n- a.py:2: bug.\n"
-        self.assertEqual((factory.count_confirmed(bullet), factory.count_questions(bullet)), (0, 3))
-
-    def test_a_heading_at_another_level_in_bold_or_with_punctuation_opens_its_section(self):
-        for confirmed, risks in [
-            ("### Confirmed problems (2)", "### Risks and questions (1)"),
-            ("#### Confirmed problems", "#### Risks and questions"),
-            ("# Confirmed problems (2)", "# Risks and questions (1)"),
-            ("**Confirmed problems (2)**", "**Risks and questions (1)**"),
-            ("### **Confirmed problems:**", "### **Risks and questions:**"),
-            ("## Confirmed problems.", "## Risks and questions."),
-            ("## Confirmed problems, must fix", "## Risks and questions, answer these"),
-            ("**Confirmed problems.**", "**Risks and questions!**"),
-            ("### Confirmed problems;", "### Risks and questions;"),
-        ]:
-            with self.subTest(heading=confirmed):
-                text = f"{confirmed}\n- [high] a.py:1: bug.\n- [low] a.py:2: leak.\n\n{risks}\n- a.py:3: why?\n"
-                self.assertEqual((factory.count_confirmed(text), factory.count_questions(text)), (2, 1))
-        # Only a heading that names a findings section ends one: another heading level stays inside it.
-        self.assertEqual(factory.count_confirmed("### Confirmed problems\n### Detail\n- a.py:1: bug.\n"), 1)
-        bold_note = "### Confirmed problems (2)\n**Note:** see below\n- a.py:1: bug.\n"
-        self.assertEqual(factory.count_confirmed(bold_note), 1)
-
-    def test_a_verification_limits_heading_ends_a_section_in_any_style(self):
-        for heading in [
-            "## Verification limits",
-            "Verification limits:",
-            "# Verification limits",
-            "**Verification limits**",
-            "**Verification limits:**",
-            "### Verification Limits",
-        ]:
-            for section in ("Confirmed problems", "Risks and questions"):
-                with self.subTest(heading=heading, section=section):
-                    text = f"## {section}\n- None.\n\n{heading}\n- The tests could not run.\n- No display.\n"
-                    self.assertEqual((factory.count_confirmed(text), factory.count_questions(text)), (0, 0))
-                    path = self.root / "findings.md"
-                    path.write_text(text, encoding="utf-8")
-                    self.assertEqual(agent_review._count_findings(path), 0)
-
-    def test_a_lens_heading_ends_a_section_in_another_style(self):
-        merged = (
-            "# security (codex)\n\n**Confirmed problems:**\n- [high] a.py:1: bug.\n\n"
-            "# code (pi)\n\n- [low] b.py:1: x.\n"
-        )
-        self.assertEqual(factory.count_confirmed(merged), 1)
 
 
 class StartFactoryTests(FactoryTestCase):
@@ -631,7 +453,7 @@ class StartFactoryTests(FactoryTestCase):
         self.start_factory(factory_run=run)
         state = self.state()
         self.assertEqual(state["verification"], 1)
-        self.assertEqual(state["contract"], CONTRACT)
+        self.assertEqual(state["contract"], contract(lenses=["code"]))
         self.assertEqual(state["plan_digest"], verification.digest(verified_plan(lenses="code")))
         self.assertEqual((self.folder / "plan.md").read_text(), verified_plan(lenses="code"))
         self.assertTrue((self.folder / "evidence").is_dir())
@@ -667,6 +489,21 @@ class RoundTests(FactoryTestCase):
         state = self.state()
         self.assertEqual((state["round"], state["lenses"], state["status"]), (1, ["security", "code"], "reviewing"))
 
+    def test_the_lenses_come_from_the_frozen_contract_not_the_current_plan(self):
+        self.write_plan(verified_plan(lenses="code"))
+        self.start_factory()
+        self.commit(self.worktree, "a.txt", "a\n", "feat: a")
+        self.write_plan(verified_plan(lenses="security, ux"))
+        factory.run_round(self.store, self.card.ref, self.record(), self.card, 1)
+        self.assertEqual([c[2].rsplit("-", 1)[1] for c in self.lens_starts()], ["code"])
+
+    def test_a_plan_with_only_a_review_lenses_line_does_not_start(self):
+        self.write_plan(verified_plan().replace("- A decision.", "- A decision.\n- Review lenses: code"))
+        with self.assertRaises(HerdboardError) as raised:
+            self.start_factory()
+        self.assertEqual(raised.exception.code, "verification_plan_invalid")
+        self.assertIn('"lenses"', str(raised.exception))
+
     def test_a_pi_lens_without_worker_sandbox_warns_in_the_card_log(self):
         self.write_plan(verified_plan(lenses="code"))
         self.start_factory()
@@ -690,21 +527,27 @@ class RoundTests(FactoryTestCase):
         self.assertIn("unless you have new evidence", request)
         self.assertIn("Check the evidence that an answer cites", request)
 
+    def round_file(self, number=1):
+        return json.loads((self.folder / f"round-{number}" / "findings.json").read_text())
+
     def test_wait_round_merges_findings_and_a_failed_lens_does_not_stop_it(self):
         self.write_plan(verified_plan(lenses="security, code"))
         self.start_factory()
         self.commit(self.worktree, "a.txt", "a\n", "feat: a")
-        self.fake.findings["code"] = "## Confirmed problems\n- [high] a.txt:1: bug.\n\n## Risks and questions\n- q\n"
+        both = json.loads(BUG)
+        both["questions"] = json.loads(QUESTION)["questions"]
+        self.fake.findings["code"] = json.dumps(both)
         self.fake.reviewer_states["security"] = ["working", None]
         review = factory.run_round(self.store, self.card.ref, self.record(), self.card, 1)
         result = factory.wait_round(self.card.ref, self.folder, review)
         self.assertEqual((result["confirmed"], result["questions"]), (1, 1))
         self.assertEqual(list(result["failures"]), ["security"])
-        merged = (self.folder / "round-1" / "findings.md").read_text()
-        self.assertIn("# security", merged)
-        self.assertIn("This lens failed", merged)
-        self.assertIn("# code (pi)", merged)
-        self.assertIn("- [high] a.txt:1: bug.", merged)
+        merged = self.round_file()
+        self.assertEqual(merged["version"], 1)
+        self.assertEqual(merged["lenses"]["code"], {"reviewer": "pi", "findings": both})
+        self.assertEqual(merged["lenses"]["security"]["reviewer"], "codex")
+        self.assertIn("stopped before it wrote", merged["lenses"]["security"]["failed"])
+        self.assertEqual(factory.round_confirmed(self.folder / "round-1" / "findings.json"), 1)
         closed = {c[2] for c in self.calls("pane", "close")}
         self.assertTrue({entry["pane_id"] for entry in review["reviewers"]} <= closed)
         self.assertEqual(self.state()["panes"], [])
@@ -717,79 +560,44 @@ class RoundTests(FactoryTestCase):
         self.fake.reviewer_states["code"] = ["working"] * 5
         self.fake.reviewer_states["security"] = ["working"] * 5
         review = factory.run_round(self.store, self.card.ref, self.record(), self.card, 1)
-        (self.folder / "round-1" / "code" / "findings.md").write_text("## Confirmed problems\n- [high] a.txt:1: bug.\n")
+        (self.folder / "round-1" / "code" / "findings.json").write_text(BUG)
         with patch.object(factory, "REVIEW_TIMEOUT_SECONDS", 0):
             result = factory.wait_round(self.card.ref, self.folder, review)
         self.assertEqual(result["confirmed"], 1)
         self.assertEqual(list(result["failures"]), ["security"])
         self.assertIn("did not finish", result["failures"]["security"])
-        merged = (self.folder / "round-1" / "findings.md").read_text()
-        self.assertIn("# code (pi)", merged)
-        self.assertIn("- [high] a.txt:1: bug.", merged)
-        self.assertNotIn("This lens failed: The pi reviewer", merged)
-        self.assertIn("This lens failed: The codex reviewer", merged)
+        merged = self.round_file()
+        self.assertEqual(merged["lenses"]["code"]["findings"]["problems"][0]["problem"], "A bug.")
+        self.assertIn("The codex reviewer did not finish", merged["lenses"]["security"]["failed"])
 
-    def test_a_byte_order_mark_in_one_lens_is_not_in_the_merged_findings(self):
+    def test_an_invalid_lens_file_gets_one_repair_prompt_then_counts(self):
         self.write_plan(verified_plan(lenses="code"))
         self.start_factory()
         self.commit(self.worktree, "a.txt", "a\n", "feat: a")
-        self.fake.reviewer_states["code"] = ["working"] * 5
+        self.fake.findings["code"] = "## Confirmed problems\n- a.txt:1: bug.\n"
+        self.fake.repaired["code"] = BUG
+        self.fake.reviewer_states["code"] = ["working", "idle", "working", "idle"]
         review = factory.run_round(self.store, self.card.ref, self.record(), self.card, 1)
-        findings = self.folder / "round-1" / "code" / "findings.md"
-        findings.write_text("\ufeff## Confirmed problems\n- a.txt:1: bug.\n- a.txt:2: leak.\n", encoding="utf-8")
-        with patch.object(factory, "REVIEW_TIMEOUT_SECONDS", 0):
-            result = factory.wait_round(self.card.ref, self.folder, review)
-        self.assertEqual((result["confirmed"], result["failures"]), (2, {}))
-        merged = (self.folder / "round-1" / "findings.md").read_text(encoding="utf-8")
-        self.assertIn("- a.txt:1: bug.", merged)
-        self.assertNotIn("\ufeff", merged)
-
-    def test_a_byte_that_is_not_utf8_in_one_lens_is_replaced_in_the_merged_findings(self):
-        self.write_plan(verified_plan(lenses="code"))
-        self.start_factory()
-        self.commit(self.worktree, "a.txt", "a\n", "feat: a")
-        self.fake.reviewer_states["code"] = ["working"] * 5
-        review = factory.run_round(self.store, self.card.ref, self.record(), self.card, 1)
-        findings = self.folder / "round-1" / "code" / "findings.md"
-        findings.write_bytes(b"## Confirmed problems\n- a.txt:1: caf\xe9 is latin-1.\n")
-        with patch.object(factory, "REVIEW_TIMEOUT_SECONDS", 0):
-            result = factory.wait_round(self.card.ref, self.folder, review)
+        result = factory.wait_round(self.card.ref, self.folder, review)
         self.assertEqual((result["confirmed"], result["failures"]), (1, {}))
-        merged = (self.folder / "round-1" / "findings.md").read_text(encoding="utf-8")
-        self.assertIn("- a.txt:1: caf\ufffd is latin-1.", merged)
+        pane = review["reviewers"][0]["pane_id"]
+        repairs = [c for c in self.calls("agent", "prompt") if c[2] == pane]
+        self.assertEqual(len(repairs), 1)
+        self.assertIn("is not valid JSON", repairs[0][3])
 
-    def test_a_fence_that_one_lens_leaves_open_does_not_hide_the_next_lens(self):
+    def test_a_lens_with_invalid_json_after_its_repair_fails_alone(self):
         self.write_plan(verified_plan(lenses="security, code"))
         self.start_factory()
         self.commit(self.worktree, "a.txt", "a\n", "feat: a")
-        # The security lens pastes a log tail and never closes its fence; the code lens shows a command.
-        self.fake.findings["security"] = "## Confirmed problems\n- None.\n\n```text\na pasted log tail\n"
-        self.fake.findings["code"] = "## Confirmed problems\n- [high] a.txt:1: bug.\n\n```bash\nuv run pytest\n```\n"
+        self.fake.findings["code"] = BUG
+        self.fake.findings["security"] = "## Confirmed problems\n- a.txt:1: bug.\n"
+        self.fake.repaired["security"] = '{"version": 1}'
+        self.fake.reviewer_states["security"] = ["working", "idle", "working", "idle"]
         review = factory.run_round(self.store, self.card.ref, self.record(), self.card, 1)
         result = factory.wait_round(self.card.ref, self.folder, review)
-        self.assertEqual((result["confirmed"], result["questions"]), (1, 0))
-        # The merged file counts as its lenses do: the open fence runs no further than its lens.
-        merged = (self.folder / "round-1" / "findings.md").read_text()
-        self.assertEqual(factory.count_confirmed(merged), 1)
-        self.assertIn("- [high] a.txt:1: bug.", merged)
-
-    def test_a_fence_left_open_gets_a_note_and_its_later_findings_stay_visible(self):
-        self.write_plan(verified_plan(lenses="code"))
-        self.start_factory()
-        self.commit(self.worktree, "a.txt", "a\n", "feat: a")
-        # The code lens writes a finding after a log tail whose fence never closes.
-        self.fake.findings["code"] = (
-            "## Confirmed problems\n- [high] a.txt:1: bug.\n\n```text\na pasted log tail\n\n- [high] a.txt:2: leak.\n"
-        )
-        review = factory.run_round(self.store, self.card.ref, self.record(), self.card, 1)
-        result = factory.wait_round(self.card.ref, self.folder, review)
-        # The per-lens count sees the finding after the open fence; the merged file fences it, so the
-        # section says so: the builder reads the fenced tail as findings, not as code.
-        self.assertEqual(result["confirmed"], 2)
-        merged = (self.folder / "round-1" / "findings.md").read_text()
-        self.assertIn(factory.OPEN_FENCE_NOTE, merged)
-        self.assertIn("- [high] a.txt:2: leak.", merged)
-        self.assertEqual(factory.count_confirmed(merged), 1)
+        self.assertEqual((result["confirmed"], list(result["failures"])), (1, ["security"]))
+        self.assertIn("also after a repair prompt", result["failures"]["security"])
+        self.assertIn("problems must be a list", self.round_file()["lenses"]["security"]["failed"])
 
     def test_a_lens_that_does_not_launch_fails_alone(self):
         self.write_plan(verified_plan(lenses="security, code"))
@@ -812,9 +620,7 @@ class RoundTests(FactoryTestCase):
         self.assertEqual(list(result["failures"]), ["security"])
         self.assertIn("did not start", result["failures"]["security"])
         self.assertIn("code", result["counts"])
-        merged = (self.folder / "round-1" / "findings.md").read_text()
-        self.assertIn("# security", merged)
-        self.assertIn("This lens failed", merged)
+        self.assertIn("did not start", self.round_file()["lenses"]["security"]["failed"])
 
     def test_a_round_where_no_lens_launches_fails(self):
         self.write_plan(verified_plan(lenses="security, code"))
@@ -836,7 +642,7 @@ class WorkerTests(FactoryTestCase):
         self.ready()
 
     def test_no_confirmed_problems_after_a_fix_goes_to_the_approver(self):
-        self.fake.findings["code"] = "## Risks and questions\n- a.txt:1: why?\n"
+        self.fake.findings["code"] = QUESTION
         self.builder_fixes()
         self.assertEqual(self.wait(), 0, self.errors.getvalue())
         log = self.log()
@@ -845,7 +651,8 @@ class WorkerTests(FactoryTestCase):
         self.assertIn("Factory done: approve.", log)
         self.assertEqual(len(self.fake.prompts), 1)
         prompt = self.fake.prompts[0]
-        self.assertIn(str(self.folder / "round-1" / "findings.md"), prompt)
+        self.assertIn(str(self.folder / "round-1" / "findings.json"), prompt)
+        self.assertIn("the problems are 1 to P in file order", prompt)
         self.assertIn(str(self.folder / "round-1" / "responses.md"), prompt)
         self.assertIn("| Lens | # | Finding | Agree/Disagree | What you did |", prompt)
         self.assertNotIn("\n", prompt)
@@ -861,34 +668,12 @@ class WorkerTests(FactoryTestCase):
         self.assertIn("Factory: round 1 had no findings, approver next.", self.log())
         self.assertEqual(self.fake.prompts, [])
 
-    def test_a_confirmed_problems_heading_at_another_level_reaches_the_builder(self):
-        factory.update(self.card.ref, self.folder, rounds=1)
-        self.fake.findings["code"] = "### Confirmed problems (1)\n- [high] a.txt:1: bug.\n"
-        self.builder_fixes()
-        self.assertEqual(self.wait(), 0, self.errors.getvalue())
-        log = self.log()
-        self.assertIn("Factory round 1 of 1: 1 confirmed problems (code 1), 0 questions.", log)
-        self.assertNotIn("had no confirmed problems", log)
-        self.assertEqual(len(self.fake.prompts), 1)
-        self.assertIn("- [high] a.txt:1: bug.", (self.folder / "round-1" / "findings.md").read_text())
-
-    def test_a_byte_order_mark_does_not_hide_the_confirmed_problems_from_the_builder(self):
-        factory.update(self.card.ref, self.folder, rounds=1)
-        self.fake.findings["code"] = "\ufeff## Confirmed problems\n- [high] a.txt:1: bug.\n"
-        self.builder_fixes()
-        self.assertEqual(self.wait(), 0, self.errors.getvalue())
-        log = self.log()
-        self.assertIn("Factory round 1 of 1: 1 confirmed problems (code 1), 0 questions.", log)
-        self.assertNotIn("had no confirmed problems", log)
-        self.assertEqual(len(self.fake.prompts), 1)
-        self.assertIn("- [high] a.txt:1: bug.", (self.folder / "round-1" / "findings.md").read_text())
-
     def test_the_stored_counts_decide_the_round_even_when_the_merged_file_parses_clean(self):
-        self.fake.findings["code"] = "## Confirmed problems\n- [high] a.txt:1: bug.\n"
+        self.fake.findings["code"] = BUG
 
         def answer_with_a_clean_merged_file(message):
             # A merged file that parses as clean must not read the round as clean: the counts decide.
-            (self.folder / "round-1" / "findings.md").write_text("No findings.\n")
+            (self.folder / "round-1" / "findings.json").write_text('{"version": 1, "lenses": {}}')
             self.commit(self.worktree, f"fix{len(self.fake.prompts)}.txt", "x\n", "fix: a finding")
             self.write_evidence()
             self.ready()
@@ -901,14 +686,14 @@ class WorkerTests(FactoryTestCase):
         self.assertEqual(len(self.fake.prompts), 3)
 
     def test_a_round_without_stored_counts_counts_the_merged_file_again(self):
-        self.fake.findings["code"] = "## Confirmed problems\n- [high] a.txt:1: bug.\n"
+        self.fake.findings["code"] = BUG
 
         def strip_the_counts_and_answer(message):
             # A run from before the stored counts carries no counts: the merged file decides.
             records = json.loads((start.state_dir() / "starts.json").read_text())
             records[self.card.ref]["factory"].pop("counts", None)
             start._write(start.state_dir() / "starts.json", records)
-            (self.folder / "round-1" / "findings.md").write_text("No findings.\n")
+            (self.folder / "round-1" / "findings.json").write_text('{"version": 1, "lenses": {}}')
             self.commit(self.worktree, f"fix{len(self.fake.prompts)}.txt", "x\n", "fix: a finding")
             self.write_evidence()
             self.ready()
@@ -920,14 +705,14 @@ class WorkerTests(FactoryTestCase):
         self.assertIn("Factory done: approve.", log)
 
     def test_the_same_head_goes_to_the_approver(self):
-        self.fake.findings["code"] = "## Confirmed problems\n- [high] a.txt:1: bug.\n"
+        self.fake.findings["code"] = BUG
         self.builder_fixes(commit=False)
         self.assertEqual(self.wait(), 0, self.errors.getvalue())
         self.assertIn("Factory: no new commits since round 1, approver next.", self.log())
         self.assertEqual(len(self.fake.prompts), 1)
 
     def test_the_same_head_with_uncommitted_changes_says_so(self):
-        self.fake.findings["code"] = "## Confirmed problems\n- [high] a.txt:1: bug.\n"
+        self.fake.findings["code"] = BUG
         self.columns = []
 
         def fix_without_commit(message):
@@ -963,7 +748,7 @@ class WorkerTests(FactoryTestCase):
         self.assertIn("Factory: round 1 had no findings, but lenses failed (code), approver next.", self.log())
 
     def test_the_last_round_goes_to_the_approver(self):
-        self.fake.findings["code"] = "## Confirmed problems\n- [high] a.txt:1: bug.\n"
+        self.fake.findings["code"] = BUG
         self.builder_fixes()
         self.assertEqual(self.wait(), 0, self.errors.getvalue())
         log = self.log()
@@ -1026,17 +811,15 @@ class WorkerTests(FactoryTestCase):
         self.assertIn("Factory stopped: the card's agent is gone.", self.log())
 
     def test_stop_during_a_reviewer_launch_holds(self):
-        self.write_plan(verified_plan(lenses="security, code"))
-
         def stop_at_launch(argv, timeout=120):
-            if argv[1:3] == ["agent", "start"] and argv[3].endswith("-security"):
+            if argv[1:3] == ["agent", "start"] and argv[3].endswith("-code"):
                 factory.stop(self.store, self.card.ref)
             return FactoryHerdr.__call__(self.fake, argv, timeout)
 
         with patch.object(start, "command", stop_at_launch):
             self.assertEqual(self.wait(), 1)
         self.assertEqual(self.state()["status"], "stopped")
-        self.assertEqual([c[2].rsplit("-", 1)[1] for c in self.lens_starts()], ["security"])
+        self.assertEqual([c[2].rsplit("-", 1)[1] for c in self.lens_starts()], ["code"])
         self.assertEqual(self.fake.reviewers, {})
         self.assertEqual(self.fake.prompts, [])
 
@@ -1068,7 +851,7 @@ class WorkerTests(FactoryTestCase):
         self.assertEqual(self.fake.reviewers, {})
 
     def test_a_card_finished_during_a_round_stops_before_delivery(self):
-        self.fake.findings["code"] = "## Confirmed problems\n- [high] a.txt:1: bug.\n"
+        self.fake.findings["code"] = BUG
 
         def finish_during_review(argv, timeout=120):
             if argv[1:3] == ["agent", "get"] and self.fake.reviewers.get(argv[3], {}).get("lens") == "code":
@@ -1112,7 +895,7 @@ class WorkerTests(FactoryTestCase):
         self.assertIn("did not signal that the work is ready", self.log()[-1])
 
     def test_the_last_round_goes_to_the_approver_and_review_only_then(self):
-        self.fake.findings["code"] = "## Confirmed problems\n- [high] a.txt:1: bug.\n"
+        self.fake.findings["code"] = BUG
         self.builder_fixes()
         self.assertEqual(self.wait(), 0, self.errors.getvalue())
         self.assertEqual(self.columns, ["In progress"] * 3)
@@ -1127,7 +910,7 @@ class WorkerTests(FactoryTestCase):
         self.assertEqual(self.fake.reviewers, {})
 
     def test_the_builder_has_the_builder_wait_to_turn_idle(self):
-        self.fake.findings["code"] = "## Confirmed problems\n- [high] a.txt:1: bug.\n"
+        self.fake.findings["code"] = BUG
         self.builder_fixes(commit=False)
         self.assertEqual(self.wait(), 0, self.errors.getvalue())
         wait_call = self.calls("agent", "wait")[0]
@@ -1145,66 +928,43 @@ class WorkerTests(FactoryTestCase):
         self.fake.reviewer_states["code"] = ["working", None]
         folder = self.folder / "round-1" / "code"
         folder.mkdir(parents=True, exist_ok=True)
-        (folder / "findings.md").write_bytes(b"## Confirmed problems\n- a.txt:1: caf\xe9 is latin-1.\n")
+        (folder / "findings.json").write_bytes(b'{"version": 1, "problems": [\xe9]}')
         self.builder_fixes(commit=False)
         self.assertEqual(self.wait(), 0, self.errors.getvalue())
         log = self.log()
-        self.assertIn("Factory round 1 of 3: 1 confirmed problems (code 1), 0 questions.", log)
+        # The pane is gone, so no repair can reach it: the lens fails, and the run goes on.
+        self.assertIn("Factory round 1 of 3: 0 confirmed problems, 0 questions. Failed lenses: code.", log)
         self.assertFalse([line for line in log if "Factory stopped" in line], log)
 
     def test_a_byte_that_is_not_utf8_in_the_verdict_does_not_stop_the_run(self):
         verdict = self.folder / "approver" / "verdict.md"
-        self.fake.on_approve = lambda: verdict.write_bytes(b"Verdict: changes needed\n\n- caf\xe9 is latin-1.\n")
+        self.fake.on_approve = lambda: verdict.write_bytes(b"## Requirements not met\n\n- caf\xe9 is latin-1.\n")
+        self.fake.approval = approval("changes needed")
         self.assertEqual(self.wait(), 0, self.errors.getvalue())
         self.assertIn("Factory done: changes needed.", self.log())
         published = attachments.folder(self.config, self.card.ref) / factory.VERDICT_NAME
         self.assertIn("caf\ufffd is latin-1.", published.read_text(encoding="utf-8"))
 
     def test_the_approver_verdict_is_attached_and_logged(self):
-        self.fake.verdict = "Verdict: changes needed\n\n## Plan steps not done\n- Step 2.\n"
+        self.fake.verdict = "## Requirements not met\n- Step 2.\n"
+        self.fake.approval = approval("changes needed")
         self.assertEqual(self.wait(), 0, self.errors.getvalue())
         self.assertIn("Factory done: changes needed.", self.log())
         verdict = attachments.folder(self.config, self.card.ref) / factory.VERDICT_NAME
         self.assertIn("Step 2.", verdict.read_text())
         call = next(c for c in self.calls("agent", "start") if c[2].endswith("-approver"))
         self.assertEqual(call[call.index("--kind") + 1], "pi")
-        # The first prompt names the verdict file: a reviewer writes the file that its prompt names.
+        # The first prompt names both files: a reviewer writes the files that its prompt names.
         prompt = next(arg for arg in call if "request.md" in arg)
+        self.assertIn(f"Write your result to {self.folder / 'approver' / 'approval.json'}", prompt)
         self.assertIn(str(self.folder / "approver" / "verdict.md"), prompt)
-        self.assertNotIn("findings.md", prompt)
+        self.assertNotIn("findings", prompt)
         request = (self.folder / "approver" / "request.md").read_text()
         # The approver reads the plan as it was when the run started.
         self.assertIn(str(self.folder / "plan.md"), request)
-        self.assertIn(str(self.folder / "round-1" / "findings.md"), request)
-        self.assertIn("Verdict: approve", request)
-        self.assertIn(str(self.folder / "approver" / "approval.json"), prompt)
-
-
-class FenceRoundTests(FactoryTestCase):
-    """A round with a confirmed problem reaches the builder again, whatever the merged findings parse as."""
-
-    def setUp(self):
-        super().setUp()
-        self.write_plan(verified_plan(lenses="security, code"))
-        self.start_factory(rounds=3)
-        self.commit(self.worktree, "a.txt", "a\n", "feat: a")
-        self.write_evidence()
-        self.ready()
-        # The security lens pastes a log tail and never closes its fence; the code lens shows a command.
-        self.fake.findings["security"] = "## Confirmed problems\n- None.\n\n```text\na pasted log tail\n"
-        self.fake.findings["code"] = "## Confirmed problems\n- [high] a.txt:1: bug.\n\n```bash\nuv run pytest\n```\n"
-        self.builder_fixes()
-
-    def test_a_confirmed_problem_is_not_clean_because_of_the_merged_findings(self):
-        self.assertEqual(self.wait(), 0, self.errors.getvalue())
-        log = "\n".join(self.log())
-        self.assertIn("Factory round 1 of 3: 1 confirmed problems (code 1), 0 questions.", log)
-        self.assertNotIn("had no confirmed problems", log)
-        # Every round's confirmed problem reaches the builder, so the loop runs all of its rounds.
-        self.assertEqual(len(self.fake.prompts), 3)
-        self.assertEqual(len(self.lens_starts()), 6)
-        self.assertIn("Factory: round 3 of 3 was the last, approver next.", log)
-        self.assertIn("Factory done: approve.", log)
+        self.assertIn(str(self.folder / "round-1" / "findings.json"), request)
+        self.assertIn("herdboard reads only it", request)
+        self.assertNotIn("Verdict: approve", request)
 
 
 class GateTests(FactoryTestCase):
@@ -1235,67 +995,73 @@ class GateTests(FactoryTestCase):
         self.assertEqual(message, "Factory done: approve.")
         self.assertTrue(text.startswith("Verdict: approve\n"))
         self.assertIn("Each required check has current evidence", text)
-        self.assertIn("The approver wrote `Verdict: approve`.", text)
+        self.assertIn("The approver's approval.json says approve.", text)
+        self.assertIn("## Acceptance\nAll criteria are met.", text)
         approver = self.folder / "approver"
         self.assertEqual((approver / "evidence" / "unit.txt").read_text(), "output of unit\n")
         self.assertIn("The report is complete and current.", (approver / "validation.md").read_text())
-        self.assertEqual(json.loads((approver / "contract.json").read_text()), CONTRACT)
+        self.assertEqual(json.loads((approver / "contract.json").read_text()), contract(lenses=["code"]))
 
     def test_a_capitalised_verdict_keeps_the_approval(self):
-        self.fake.verdict = "Verdict: Approve.\n\n## Plan steps not done\nNone.\n"
+        self.fake.approval = approval("Approve")
         self.write_evidence()
         message, text = self.finish()
         self.assertEqual(message, "Factory done: approve.")
         self.assertTrue(text.startswith("Verdict: approve\n"), text)
 
-    def test_the_verdict_does_not_depend_on_capitalisation(self):
-        self.assertEqual(factory.verdict_of("Verdict: Approve\n"), "approve")
-        self.assertEqual(factory.verdict_of("VERDICT: Changes Needed.\n"), "changes needed")
-        self.assertEqual(factory.verdict_of("Looks good.\n"), "unknown")
-
-    def test_the_verdict_does_not_depend_on_markdown_marks(self):
-        self.assertEqual(factory.verdict_of("## Verdict: approve\n"), "approve")
-        self.assertEqual(factory.verdict_of("# Verdict: approve\n"), "approve")
-        self.assertEqual(factory.verdict_of("**Verdict: approve**\n"), "approve")
-        self.assertEqual(factory.verdict_of("Verdict: **approve**\n"), "approve")
-        self.assertEqual(factory.verdict_of("Verdict: _approve_.\n"), "approve")
-        self.assertEqual(factory.verdict_of("**Verdict:** changes needed\n"), "changes needed")
-        self.assertEqual(factory.verdict_of("**Verdict: changes needed**\n"), "changes needed")
-        self.assertEqual(factory.verdict_of("## Looks good\n"), "unknown")
-
-    def test_the_verdict_does_not_depend_on_inline_code_marks(self):
-        self.assertEqual(factory.verdict_of("Verdict: `approve`\n"), "approve")
-        self.assertEqual(factory.verdict_of("`Verdict: approve`\n"), "approve")
-        self.assertEqual(factory.verdict_of("`Verdict:` changes needed\n"), "changes needed")
-        self.assertEqual(factory.verdict_of("Verdict: `changes needed`.\n"), "changes needed")
-        self.assertEqual(factory.verdict_of("`Looks good`\n"), "unknown")
-
-    def test_the_verdict_does_not_depend_on_a_byte_order_mark(self):
-        self.assertEqual(factory.verdict_of("\ufeffVerdict: approve\n"), "approve")
-        self.assertEqual(factory.verdict_of("\ufeff## Verdict: changes needed\n"), "changes needed")
-        self.assertEqual(factory.verdict_of("\ufeffLooks good.\n"), "unknown")
-
-    def test_a_byte_order_mark_in_the_verdict_keeps_the_approval(self):
-        self.fake.verdict = "\ufeffVerdict: approve\n\n## Plan steps not done\nNone.\n"
+    def test_the_verdict_comes_from_the_approval_not_from_verdict_md(self):
         self.write_evidence()
+        self.fake.verdict = "Verdict: changes needed\n\nEverything is wrong.\n"
         message, text = self.finish()
         self.assertEqual(message, "Factory done: approve.")
         self.assertTrue(text.startswith("Verdict: approve\n"), text)
-        self.assertNotIn("\ufeff", text)
+        # The prose stays as the approver wrote it.
+        self.assertIn("Verdict: changes needed\n\nEverything is wrong.", text)
 
-    def test_a_markdown_verdict_keeps_the_approval(self):
-        self.fake.verdict = "## Verdict: **approve**\n\n## Plan steps not done\nNone.\n"
+    def test_a_verdict_md_that_says_approve_does_not_approve(self):
         self.write_evidence()
+        self.fake.verdict = "Verdict: approve\n"
+        self.fake.approval = approval("changes needed")
+        message, text = self.finish()
+        self.assertEqual(message, "Factory done: changes needed.")
+
+    def test_a_missing_verdict_md_is_named(self):
+        self.write_evidence()
+        self.fake.verdict = ""
+        self.fake.on_approve = lambda: (self.folder / "approver" / "verdict.md").unlink()
         message, text = self.finish()
         self.assertEqual(message, "Factory done: approve.")
-        self.assertTrue(text.startswith("Verdict: approve\n"), text)
+        self.assertIn("(no verdict.md)", text)
 
-    def test_an_inline_code_verdict_keeps_the_approval(self):
-        self.fake.verdict = "Verdict: `approve`\n\n## Plan steps not done\nNone.\n"
+    def test_an_invalid_approval_gets_one_repair_prompt(self):
         self.write_evidence()
-        message, text = self.finish()
+        self.fake.approval = approval("Approved")
+        self.fake.repaired["approver"] = approval()
+        self.fake.reviewer_states["approver"] = ["working", "idle", "working", "idle"]
+        message, _ = self.finish()
         self.assertEqual(message, "Factory done: approve.")
-        self.assertTrue(text.startswith("Verdict: approve\n"), text)
+        approver = next(c for c in self.calls("agent", "start") if c[2].endswith("-approver"))
+        pane = approver[approver.index("--pane") + 1]
+        repairs = [c for c in self.calls("agent", "prompt") if c[2] == pane]
+        self.assertEqual(len(repairs), 1)
+        self.assertIn('verdict "Approved" must be', repairs[0][3])
+
+    def test_an_evidence_problem_gets_no_repair_prompt(self):
+        # A blocked check without an exception is the evidence's problem: the approver cannot fix it.
+        self.write_evidence([result("unit"), result("live", "blocked", evidence=[])])
+        self.fake.reviewer_states["approver"] = ["working", "idle"]
+        self.finish()
+        approver = next(c for c in self.calls("agent", "start") if c[2].endswith("-approver"))
+        pane = approver[approver.index("--pane") + 1]
+        self.assertEqual([c for c in self.calls("agent", "prompt") if c[2] == pane], [])
+
+    def test_a_second_invalid_approval_fails_the_approver(self):
+        self.write_evidence()
+        self.fake.approval = "{ nope"
+        self.fake.reviewer_states["approver"] = ["working", "idle", "working", "idle"]
+        self.assertEqual(self.wait(), 1)
+        self.assertIn("Factory approver failed: The pi approver wrote an invalid approval.json", self.log()[-1])
+        self.assertIn("also after a repair prompt", self.log()[-1])
 
     def assert_changes_needed(self, *words):
         message, text = self.finish()
@@ -1355,10 +1121,12 @@ class GateTests(FactoryTestCase):
         self.fake.on_approve = lambda: self.commit(self.worktree, "late.txt", "late\n", "feat: late")
         self.assert_changes_needed("A commit landed during the approval")
 
-    def test_a_missing_structured_approval(self):
+    def test_a_missing_structured_approval_fails_the_approver(self):
         self.write_evidence()
         self.fake.approval = None
-        self.assert_changes_needed("The approver wrote no approval.json.")
+        self.fake.reviewer_states["approver"] = ["working", "idle", "working", "idle"]
+        self.assertEqual(self.wait(), 1)
+        self.assertIn("The pi approver wrote no approval.json, also after a repair prompt", self.log()[-1])
 
     def test_an_unsatisfied_criterion(self):
         self.write_evidence()
@@ -1381,7 +1149,7 @@ class GateTests(FactoryTestCase):
 
     def test_the_approvers_changes_needed_stays(self):
         self.write_evidence()
-        self.fake.verdict = "Verdict: changes needed\n\n## Requirements not met\n- AC2.\n"
+        self.fake.verdict = "## Requirements not met\n- AC2.\n"
         self.fake.approval = approval("changes needed")
         message, text = self.finish()
         self.assertEqual(message, "Factory done: changes needed.")
@@ -1389,7 +1157,7 @@ class GateTests(FactoryTestCase):
         self.assertIn("- AC2.", text)
 
     def test_the_builder_prompt_asks_for_fresh_evidence(self):
-        self.fake.findings["code"] = "## Confirmed problems\n- [high] a.txt:1: bug.\n"
+        self.fake.findings["code"] = BUG
         self.builder_fixes()
         self.wait()
         prompt = self.fake.prompts[0]
@@ -1404,7 +1172,7 @@ class GateTests(FactoryTestCase):
         self.assertIn("## Verification evidence", brief)
         self.assertIn(f"`{self.folder / 'evidence'}/verification.json`", brief)
         self.assertIn(f'"run": "{self.folder.name}"', brief)
-        self.assertIn(verification.Contract.from_dict(CONTRACT).digest, brief)
+        self.assertIn(verification.Contract.from_dict(self.state()["contract"]).digest, brief)
         self.assertIn("It does not prove that you ran a command", brief)
 
 
@@ -1598,31 +1366,26 @@ class PresetGateTests(FactoryTestCase):
 
 
 class OldRunTests(FactoryTestCase):
-    """Runs started before the evidence policy keep the old approval."""
+    """Runs started before the evidence policy have no contract, so no approver can approve them."""
 
     def setUp(self):
         super().setUp()
         self.start_factory(rounds=1)
         self.commit(self.worktree, "a.txt", "a\n", "feat: a")
 
-    def test_a_record_with_settings_but_no_policy(self):
+    def test_a_record_with_settings_but_no_policy_stops_with_the_restart_command(self):
         self.drop_policy()
         self.ready()
-        self.fake.approval = None
-        self.assertEqual(self.wait(), 0, self.errors.getvalue())
-        self.assertIn("Factory done: approve.", self.log())
-        request = (self.folder / "approver" / "request.md").read_text()
-        self.assertIn(str(attachments.plan_path(self.config, self.card.ref)), request)
-        self.assertNotIn("approval.json", request)
-        text = (attachments.folder(self.config, self.card.ref) / factory.VERDICT_NAME).read_text()
-        self.assertNotIn("Evidence gate", text)
+        self.assertEqual(self.wait(), 1)
+        self.assertIn("Factory approver failed: this run started before the evidence policy", self.log()[-1])
+        self.assertIn(f"`herdboard factory {self.card.ref} --restart`", self.log()[-1])
+        self.assertFalse([c for c in self.calls("agent", "start") if c[2].endswith("-approver")])
 
-    def test_a_record_without_settings(self):
+    def test_a_record_without_settings_stops_too(self):
         self.drop_policy(run=True)
         self.ready()
-        self.fake.approval = None
-        self.assertEqual(self.wait(), 0, self.errors.getvalue())
-        self.assertIn("Factory done: approve.", self.log())
+        self.assertEqual(self.wait(), 1)
+        self.assertIn(factory.restart_command(self.card.ref), self.log()[-1])
 
     def test_the_old_builder_prompt_asks_for_no_evidence(self):
         self.assertNotIn("verification", factory.builder_message("t1", Path("/r"), "herdboard"))

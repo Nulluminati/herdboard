@@ -66,11 +66,12 @@ PLAN_FORMAT = """    # Plan: <title>
     ## Open questions
     What is still unknown. Write "None." when nothing is.
 """
-# A factory run (`start --factory`) reads this line from the plan to choose its review lenses.
+# A factory run (`start --factory`) reads the contract's `lenses` key to choose its review lenses.
 FACTORY_LENSES_RULE = (
-    "When the card may run as a factory, add a line `Review lenses: security, ux, ui, code` "
-    "under Decisions. Leave out lenses that do not apply, such as ux and ui for a change "
-    "with no user interface."
+    "When the card may run as a factory, choose its review lenses with the `lenses` key of the "
+    '`herdboard-verification` block below, such as `"lenses": ["security", "code"]`. The lenses are '
+    "security, ux, ui and code. Leave out lenses that do not apply, such as ux and ui for a change "
+    "with no user interface. Without the key, every lens reviews."
 )
 
 # A factory run needs this contract (see `verification`): it does not start without it, and its approver cannot
@@ -99,12 +100,15 @@ A factory run does not start without this section, and its approver cannot appro
           "isolation": "Test temporary directories.",
           "cleanup": "Fixture teardown."
         }
-      ]
+      ],
+      "lenses": ["security", "code"]
     }
     ```
 
 - `workflow` is feature, defect, refactor or performance. Every criterion needs at least one check.
 - `evidence_kind` is command_output, transcript, screenshot, file or measurement.
+- `lenses` is optional: the factory review lenses, from security, ux, ui and code. Name the lenses only
+  in this key: a plan that names them in a line of prose and has no `lenses` key does not start a factory run.
 - Take each command from this repository as it runs today. herdboard never runs it: the agent that does the
   work runs it and records what it saw. An exit code of 0 alone does not prove behavior: say what `expected`
   must show.

@@ -268,10 +268,12 @@ class RequestTests(PlanTestCase):
         self.planner.plan(self.card.ref)
         text = self.brief()
         self.assertIn(
-            "When the card may run as a factory, add a line `Review lenses: security, ux, ui, code` under Decisions.",
+            "When the card may run as a factory, choose its review lenses with the `lenses` key of the "
+            "`herdboard-verification` block",
             text,
         )
-        self.assertLess(text.index("## Open questions"), text.index("Review lenses:"))
+        self.assertNotIn("Review lenses:", text)
+        self.assertLess(text.index("## Open questions"), text.index("`lenses` key"))
 
     def test_the_brief_plans_facts_first_in_rounds_of_questions(self):
         self.planner.plan(self.card.ref)
@@ -301,6 +303,7 @@ class RequestTests(PlanTestCase):
     def test_the_contract_example_in_the_brief_is_valid(self):
         contract = verification.parse_contract(plan.VERIFICATION_RULE)
         self.assertEqual(contract.workflow, "feature")
+        self.assertEqual(contract.lenses, ("security", "code"))
 
     def test_the_brief_offers_mockups_before_how_to_plan(self):
         self.planner.plan(self.card.ref)
@@ -667,6 +670,7 @@ class NoRepositoryPlanTests(PlanTestCase):
         self.planner.plan(self.inbox_card.ref, new_repo=self.root / "Projects" / "corvid")
         text = self.brief_for(self.inbox_card.ref)
         self.assertNotIn("Review lenses:", text)
+        self.assertNotIn("`lenses` key", text)
         self.assertNotIn("herdboard-verification", text)
 
     def test_a_plan_without_a_repository_keeps_its_brief(self):
