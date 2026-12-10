@@ -6,6 +6,14 @@ All notable changes to herdboard are in this file. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The Automations tab lists only the automations of this repository's board. `v`
+  lists every automation, on every board and the inbox, and `v` again lists this
+  repository's. A new automation starts on this repository's board, or on the
+  inbox in the all mode. The status line names the mode, for example
+  `1 of 2 · this repo · v: all`.
+
 ### Fixed
 
 - `herdboard start` never remembers or uses a card worktree as a repository

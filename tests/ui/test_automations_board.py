@@ -35,6 +35,25 @@ class AutomationsBoardTestCase(TabTestCase):
         self.assertIsInstance(app.screen, AutomationsScreen)
         return app.screen
 
+    async def open_form(self, app, pilot, key: str = "a"):
+        await self.open_tab(app, pilot)
+        await pilot.press(key)
+        await self.settle(app, pilot)
+        self.assertIsInstance(app.screen, AutomationFormScreen)
+        return app.screen
+
+    def timer(self, active=True, backend="systemd", state="active"):
+        return {
+            "backend": backend,
+            "active": active,
+            "state": state,
+            "installed": active,
+            "files": [],
+        }
+
+    def timer_status(self, **options):
+        return patch.object(automations, "timer", return_value=self.timer(**options), create=True)
+
 
 class TabTests(AutomationsBoardTestCase):
     async def test_G_cycles_board_prs_automations_board(self):
@@ -262,22 +281,10 @@ class ListTests(AutomationsBoardTestCase):
 class TimerNoticeTests(AutomationsBoardTestCase):
     """The notice in the status line when the OS timer that runs the tick is not active."""
 
-    def timer(self, active=True, backend="systemd", state="active"):
-        return {
-            "backend": backend,
-            "active": active,
-            "state": state,
-            "installed": active,
-            "files": [],
-        }
-
-    def status(self, **options):
-        return patch.object(automations, "timer", return_value=self.timer(**options), create=True)
-
     async def test_an_active_timer_shows_no_notice(self):
         self.add()
         app = self.app()
-        with self.status():
+        with self.timer_status():
             async with app.run_test(size=(160, 30)) as pilot:
                 screen = await self.open_tab(app, pilot)
                 self.assertNotIn("do not run on their own", screen.status_text())
@@ -286,7 +293,7 @@ class TimerNoticeTests(AutomationsBoardTestCase):
     async def test_an_inactive_timer_shows_the_notice_and_its_fix(self):
         self.add()
         app = self.app()
-        with self.status(active=False, state="inactive"):
+        with self.timer_status(active=False, state="inactive"):
             async with app.run_test(size=(160, 30)) as pilot:
                 screen = await self.open_tab(app, pilot)
                 text = screen.status_text()
@@ -312,7 +319,7 @@ class TimerNoticeTests(AutomationsBoardTestCase):
         paused = self.add()
         automations.set_enabled(self.store, paused.id, False)
         app = self.app()
-        with self.status(active=False, state="inactive"):
+        with self.timer_status(active=False, state="inactive"):
             async with app.run_test(size=(160, 30)) as pilot:
                 screen = await self.open_tab(app, pilot)
                 self.assertNotIn("do not run on their own", screen.status_text())
@@ -320,7 +327,7 @@ class TimerNoticeTests(AutomationsBoardTestCase):
     async def test_the_notice_stays_when_the_list_is_read_again(self):
         self.add()
         app = self.app()
-        with self.status(active=False, state="inactive") as timer:
+        with self.timer_status(active=False, state="inactive") as timer:
             async with app.run_test(size=(160, 30)) as pilot:
                 screen = await self.open_tab(app, pilot)
                 reads = timer.call_count
@@ -333,7 +340,7 @@ class TimerNoticeTests(AutomationsBoardTestCase):
     async def test_the_timer_is_read_again_when_the_tab_comes_back(self):
         self.add()
         app = self.app()
-        with self.status(active=False, state="inactive") as timer:
+        with self.timer_status(active=False, state="inactive") as timer:
             async with app.run_test(size=(160, 30)) as pilot:
                 screen = await self.open_tab(app, pilot)
                 await pilot.press("escape")
@@ -461,13 +468,6 @@ class FormTests(AutomationsBoardTestCase):
 
     def options(self, form, name: str) -> list[str]:
         return [value for _, value in form.query_one(f"#automation-{name}", Select)._options]
-
-    async def open_form(self, app, pilot, key: str = "a"):
-        await self.open_tab(app, pilot)
-        await pilot.press(key)
-        await self.settle(app, pilot)
-        self.assertIsInstance(app.screen, AutomationFormScreen)
-        return app.screen
 
     async def test_the_model_and_thinking_options_follow_the_agent(self):
         from herdboard.config import CLAUDE_THINKING_LEVELS, CODEX_THINKING_LEVELS, PI_THINKING_LEVELS
@@ -636,6 +636,140 @@ class FormTests(AutomationsBoardTestCase):
             self.assertEqual(saved.tags, ["security"])
             self.assertTrue(saved.may_merge_prs)
             self.assertEqual(saved.body, "Look")
+
+
+class ScopeTests(AutomationsBoardTestCase):
+    """The tab lists this repository's automations by default; `v` lists every automation."""
+
+    def two_boards(self):
+        """One automation on this repository's board and one on the inbox."""
+        self.repo = self.repo_board()
+        self.repo_name = self.store.board_name(self.repo)
+        self.on_repo = self.add(title="Repo check", board=self.repo_name)
+        self.on_inbox = self.add(title="Inbox check")
+
+    def titles(self, screen):
+        return [row[2] for row in screen.rows()]
+
+    def key_dim(self, app, description: str) -> bool:
+        """Whether the key bar dims the key with this description."""
+        for label in app.screen.query_one(KeyBar).key_labels():
+            if label.plain.replace("\u00a0", " ").strip().endswith(description):
+                return bool(label.spans[0].style.dim)
+        raise AssertionError(f"{description} is not in the key bar")
+
+    async def test_the_tab_shows_only_this_repos_automations(self):
+        self.two_boards()
+        app = self.app(repo_board=True)
+        async with app.run_test(size=(160, 30)) as pilot:
+            screen = await self.open_tab(app, pilot)
+            self.assertEqual(self.titles(screen), ["Repo check"])
+            self.assertEqual(screen.rows()[0][3], self.repo_name)
+
+    async def test_v_shows_all_then_this_repo_again(self):
+        self.two_boards()
+        app = self.app(repo_board=True)
+        async with app.run_test(size=(160, 30)) as pilot:
+            screen = await self.open_tab(app, pilot)
+            await pilot.press("v")
+            await self.settle(app, pilot)
+            self.assertEqual(sorted(self.titles(screen)), ["Inbox check", "Repo check"])
+            await pilot.press("v")
+            await self.settle(app, pilot)
+            self.assertEqual(self.titles(screen), ["Repo check"])
+
+    async def test_the_mode_lasts_while_the_tab_is_left_and_comes_back(self):
+        self.two_boards()
+        app = self.app(repo_board=True)
+        async with app.run_test(size=(160, 30)) as pilot:
+            screen = await self.open_tab(app, pilot)
+            await pilot.press("v")
+            await self.settle(app, pilot)
+            await pilot.press("escape")
+            await self.settle(app, pilot)
+            app.show_tab("automations")
+            await self.settle(app, pilot)
+            self.assertIs(app.screen, screen)
+            self.assertEqual(sorted(self.titles(screen)), ["Inbox check", "Repo check"])
+
+    async def test_without_a_repo_board_the_tab_shows_all_and_v_is_dim(self):
+        self.two_boards()
+        app = self.app()
+        async with app.run_test(size=(160, 30)) as pilot:
+            screen = await self.open_tab(app, pilot)
+            self.assertEqual(sorted(self.titles(screen)), ["Inbox check", "Repo check"])
+            self.assertFalse(screen.key_applies("toggle_scope"))
+            self.assertTrue(self.key_dim(app, "All"))
+            self.assertEqual(screen.status_text(), "2 automations")
+
+    async def test_the_v_key_applies_with_a_repo_board(self):
+        self.two_boards()
+        app = self.app(repo_board=True)
+        async with app.run_test(size=(160, 30)) as pilot:
+            screen = await self.open_tab(app, pilot)
+            self.assertTrue(screen.key_applies("toggle_scope"))
+            self.assertFalse(self.key_dim(app, "All"))
+
+    async def test_add_preselects_the_repo_board_in_this_repo_mode(self):
+        self.two_boards()
+        app = self.app(repo_board=True)
+        async with app.run_test(size=(160, 40)) as pilot:
+            form = await self.open_form(app, pilot)
+            self.assertEqual(form.query_one("#automation-board", Select).value, self.repo_name)
+
+    async def test_add_preselects_the_inbox_in_all_mode(self):
+        self.two_boards()
+        app = self.app(repo_board=True)
+        async with app.run_test(size=(160, 40)) as pilot:
+            await self.open_tab(app, pilot)
+            await pilot.press("v")
+            await self.settle(app, pilot)
+            await pilot.press("a")
+            await self.settle(app, pilot)
+            form = app.screen
+            self.assertIsInstance(form, AutomationFormScreen)
+            self.assertEqual(form.query_one("#automation-board", Select).value, "inbox")
+
+    async def test_the_status_line_names_the_mode_and_counts(self):
+        self.two_boards()
+        automations.set_enabled(self.store, self.on_inbox.id, False)
+        app = self.app(repo_board=True)
+        async with app.run_test(size=(160, 30)) as pilot:
+            screen = await self.open_tab(app, pilot)
+            self.assertEqual(screen.status_text(), "1 of 2 · this repo · v: all")
+            await pilot.press("v")
+            await self.settle(app, pilot)
+            self.assertEqual(screen.status_text(), "2 automations, 1 paused · all · v: this repo")
+
+    async def test_the_status_line_counts_only_the_paused_rows_it_shows(self):
+        self.two_boards()
+        automations.set_enabled(self.store, self.on_repo.id, False)
+        automations.set_enabled(self.store, self.on_inbox.id, False)
+        app = self.app(repo_board=True)
+        async with app.run_test(size=(160, 30)) as pilot:
+            screen = await self.open_tab(app, pilot)
+            self.assertEqual(screen.status_text(), "1 of 2, 1 paused · this repo · v: all")
+
+    async def test_the_status_line_says_none_for_this_repo(self):
+        self.repo = self.repo_board()
+        self.add()
+        app = self.app(repo_board=True)
+        async with app.run_test(size=(160, 30)) as pilot:
+            screen = await self.open_tab(app, pilot)
+            self.assertEqual(screen.rows(), [])
+            self.assertEqual(screen.status_text(), "None for this repo · v: all · a: add")
+
+    async def test_the_timer_notice_counts_automations_on_other_boards(self):
+        self.repo = self.repo_board()
+        self.add()
+        app = self.app(repo_board=True)
+        with self.timer_status(active=False, state="inactive"):
+            async with app.run_test(size=(160, 30)) as pilot:
+                screen = await self.open_tab(app, pilot)
+                self.assertEqual(screen.rows(), [])
+                text = screen.status_text()
+                self.assertIn("do not run on their own", text)
+                self.assertIn("herdboard automation timer install", text)
 
 
 if __name__ == "__main__":

@@ -68,9 +68,26 @@ class TabTestCase(PilotTestCase):
         self.store.add(self.path, "Board card")
         self.service = mock.Mock()
         self.service.page.return_value = ("acme/api", Page([], 0, None))
+        self._repo_board: Path | None = None
 
-    def app(self):
-        app = HerdboardApp(self.store, "inbox", lambda _: [self.path], reload_interval=60, pr_service=self.service)
+    def repo_board(self) -> Path:
+        """This repository's board, created in the store on first use."""
+        if self._repo_board is None:
+            identity = RepoIdentity("github.com/acme/api", "github.com", ("acme", "api"))
+            self._repo_board = self.store.init_board(identity)
+        return self._repo_board
+
+    def app(self, repo_board: bool = False):
+        """The board app, in the inbox; with `repo_board`, in this repository's board."""
+        board = self.repo_board() if repo_board else None
+        app = HerdboardApp(
+            self.store,
+            "repo" if board else "inbox",
+            lambda _: [board or self.path],
+            repo_board=board,
+            reload_interval=60,
+            pr_service=self.service,
+        )
         app.animation_level = "none"
         return app
 

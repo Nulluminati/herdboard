@@ -68,20 +68,21 @@ A factory automation needs a repository board: herdboard refuses it on `inbox`. 
 
 ## The Automations tab
 
-The tab lists each automation: on or paused, ID, title, board, schedule, next run, and last run with its card and result.
+The tab lists each automation: on or paused, ID, title, board, schedule, next run, and last run with its card and result. In a repository it lists only the automations of that repository's board. `v` lists every automation, on every board and the inbox, and `v` again lists this repository's. The status line names the mode and the count, for example `1 of 2 · this repo · v: all`.
 
 When at least one automation is on and the timer is not active, the status line says that automations do not run on their own and gives the command that installs the timer. A status error, such as an unsupported platform, shows the same way. The tab checks the timer once when it opens and again when you come back to it, not on every reload.
 
 | Key | Action |
 |---|---|
 | `enter` | Details: the fields, attachments and last result. `o` opens an attachment |
-| `a` / `e` | Add or edit an automation. The form checks the schedule. The Model and Thinking fields offer the choices of the selected agent; "default" is `start_agent` |
+| `a` / `e` | Add or edit an automation. The form checks the schedule. A new automation starts on this repository's board, or on the inbox in the all mode. The Model and Thinking fields offer the choices of the selected agent; "default" is `start_agent` |
 | `P` | Plan the automation with an agent |
 | `space` | Pause or resume |
 | `n` | Run now: spawn and start one card, after you confirm |
 | `i` | Install the automations timer, after you confirm. The key is dim when the timer runs |
 | `x` | Remove the automation, after you confirm. Its cards stay |
 | `r` | Read the automations again. The tab also reads them every 30 seconds |
+| `v` | List this repository's automations, or all of them. Outside a repository the key is dim |
 | `escape`, `G` | Back to the board |
 
 A pause, a resume or an edit checks only the fields that it changes. A change of the agent also checks the thinking level, and a change that turns on factory mode also checks the board. A saved board, type, preset, schedule, agent, model, thinking level or tag that became invalid later does not block it. The same applies to `automation pause`, `resume` and `edit`.

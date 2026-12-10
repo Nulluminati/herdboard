@@ -292,6 +292,7 @@ HELP_SECTIONS = [
             ("i", "install the automations timer, after you confirm; it runs the tick every 5 minutes"),
             ("x", "remove the automation, after you confirm; its cards stay"),
             ("r", "read the automations again"),
+            ("v", "show this repo's automations, or all of them"),
             ("escape, G", "go back to the board"),
         ],
     ),
@@ -4322,10 +4323,13 @@ class AutomationFormScreen(ModalBase):
         save: Callable[[dict], None],
         config,
         item: automations.Automation | None = None,
+        default_board: str = "inbox",
     ):
         super().__init__()
         self.heading = heading
         self.item = item
+        # The board of a new automation; an edit keeps the automation's own board.
+        self.default_board = default_board
         # The automation's own board and type stay choices, so an edit keeps them.
         self.boards = boards + ([item.board] if item and item.board not in boards else [])
         self.types = list(types) + ([item.type] if item and item.type and item.type not in types else [])
@@ -4389,7 +4393,7 @@ class AutomationFormScreen(ModalBase):
                     Select(
                         [(board, board) for board in self.boards],
                         allow_blank=False,
-                        value=item.board if item else "inbox",
+                        value=item.board if item else self.default_board,
                         id="automation-board",
                     ),
                     "Board",
@@ -4654,6 +4658,7 @@ class AutomationsScreen(Screen):
         Binding("P", "plan", "Plan"),
         Binding("space", "toggle", "Pause/resume"),
         Binding("n", "run", "Run now"),
+        Binding("v", "toggle_scope", "All"),
         Binding("i", "install_timer", "Install timer"),
         Binding("x", "remove", "Remove"),
         Binding("r", "load", "Reload"),
@@ -4666,7 +4671,12 @@ class AutomationsScreen(Screen):
 
     def __init__(self):
         super().__init__()
+        # The automations that the tab shows: this repository's board's, or all of them with `show_all`.
         self.entries: list[dict] = []
+        # Every automation, whatever the tab shows: the timer runs them all, so the notice counts them all.
+        self.all_entries: list[dict] = []
+        # True lists every automation; False lists this repository's board's automations.
+        self.show_all = False
         # One run or plan starts at a time.
         self.busy = False
         # Why automations do not run on their own, or None when the OS timer is active. The status is read
@@ -4725,7 +4735,14 @@ class AutomationsScreen(Screen):
             return self.current() is not None
         if action == "install_timer":
             return self.timer_problem is not None
+        if action == "toggle_scope":
+            return self.repo_name() is not None
         return True
+
+    def repo_name(self) -> str | None:
+        """The name of the board of the repository where the board opened, or None outside a repository."""
+        board = self.app.repo_board
+        return self.store.board_name(board) if board is not None else None
 
     def _row(self, entry: dict) -> list[Text]:
         state = Text("on", style="green") if entry["enabled"] else Text("paused", style="yellow")
@@ -4756,30 +4773,44 @@ class AutomationsScreen(Screen):
 
     def action_load(self) -> None:
         try:
-            entries = automations.listing(self.store)
+            everything = automations.listing(self.store)
         except HerdboardError as error:
             self._status(f"Cannot read the automations: {error}")
             return
         selected = self.current()
-        self.entries = entries
+        self.all_entries = everything
+        repo = self.repo_name()
+        shown = (
+            [entry for entry in everything if entry["board"] == repo]
+            if repo is not None and not self.show_all
+            else everything
+        )
+        self.entries = shown
         table = self.query_one("#automation-list", DataTable)
         table.clear()
-        for entry in entries:
+        for entry in shown:
             table.add_row(*self._row(entry), key=entry["id"])
-        ids = [entry["id"] for entry in entries]
+        ids = [entry["id"] for entry in shown]
         if selected and selected["id"] in ids:
             table.move_cursor(row=ids.index(selected["id"]))
-        if not entries:
-            self._status("No automations. a adds one: a card that a schedule spawns and starts.")
-        else:
-            paused = sum(not entry["enabled"] for entry in entries)
-            self._status(
-                f"{len(entries)} automation{'' if len(entries) == 1 else 's'}"
-                + (f", {paused} paused" if paused else "")
-                + f" · {automations.definitions_path(self.store.config)}"
-            )
-            self._add_timer_notice()
+        self._status(self._summary_text(repo))
+        self._add_timer_notice()
         self.refresh_bindings()
+
+    def _summary_text(self, repo: str | None) -> str:
+        """The status line without the timer notice: the shown count and, in a repository, the mode."""
+        total = len(self.all_entries)
+        if not total:
+            return "No automations. a adds one: a card that a schedule spawns and starts."
+        paused = sum(not entry["enabled"] for entry in self.entries)
+        paused_text = f", {paused} paused" if paused else ""
+        if repo is None:
+            return f"{total} automation{'' if total == 1 else 's'}{paused_text}"
+        if self.show_all:
+            return f"{total} automation{'' if total == 1 else 's'}{paused_text} · all · v: this repo"
+        if not self.entries:
+            return "None for this repo · v: all · a: add"
+        return f"{len(self.entries)} of {total}{paused_text} · this repo · v: all"
 
     def _read_timer(self) -> None:
         """Read the OS timer once. A status error is a notice as well, never a crash."""
@@ -4788,7 +4819,7 @@ class AutomationsScreen(Screen):
     def _add_timer_notice(self) -> None:
         """Say that no automation runs when the timer is not active, and name the command that installs it.
         A paused automation alone needs no timer, so it gets no notice."""
-        if self.timer_problem is None or not any(entry["enabled"] for entry in self.entries):
+        if self.timer_problem is None or not any(entry["enabled"] for entry in self.all_entries):
             return
         text = Text(self.summary, style="dim")
         text.append(" · ", style="dim")
@@ -4815,6 +4846,13 @@ class AutomationsScreen(Screen):
     def action_next_tab(self) -> None:
         self.app.show_tab("board")
 
+    def action_toggle_scope(self) -> None:
+        """List every automation, or this repository's board's automations again."""
+        if self.repo_name() is None:
+            return
+        self.show_all = not self.show_all
+        self.action_load()
+
     def action_help(self) -> None:
         self.app.push_screen(HelpScreen())
 
@@ -4839,12 +4877,24 @@ class AutomationsScreen(Screen):
                 names.append(name)
         return names
 
+    def _default_board(self) -> str:
+        """The Add form's board: this repository's board, unless the tab lists every automation."""
+        repo = self.repo_name()
+        return repo if repo is not None and not self.show_all else "inbox"
+
     def action_add(self) -> None:
         def save(values: dict) -> None:
             automations.add(self.store, **values)
 
         self.app.push_screen(
-            AutomationFormScreen("Add an automation", self._boards(), self.store.config.types, save, self.store.config),
+            AutomationFormScreen(
+                "Add an automation",
+                self._boards(),
+                self.store.config.types,
+                save,
+                self.store.config,
+                default_board=self._default_board(),
+            ),
             lambda saved: saved and self.action_load(),
         )
 
