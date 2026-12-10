@@ -206,6 +206,11 @@ class LinearBoardTests(LinearBoardCase):
 
     async def open_issue(self, pilot, ref):
         await settle(pilot)
+        # settle waits for workers, but the Linear fetch can finish after settle under full-suite
+        # load, so the card is not on the board yet. Wait for the card itself before selecting.
+        await wait_until(
+            pilot, lambda: any(c.ref == ref for d in pilot.app.columns for c in d.cards), f"{ref} on the board"
+        )
         self.select(pilot.app, ref)
         await pilot.press("enter")
         await pilot.pause()
@@ -258,6 +263,16 @@ class LinearBoardTests(LinearBoardCase):
                 await pilot.press("down", "enter")
                 await settle(pilot)
         self.assertEqual(popen.call_args.args[0], ["xdg-open", "https://example.com/spec"])
+
+    async def test_open_issue_waits_for_a_slow_first_fetch(self):
+        self.gate = threading.Event()
+        timer = threading.Timer(0.5, self.gate.set)
+        self.addCleanup(timer.cancel)
+        timer.start()
+        app = self.make_linear_app()
+        async with app.run_test(size=SIZE) as pilot:
+            await self.open_issue(pilot, "ENG-1")
+            self.assertIsInstance(pilot.app.screen, DetailScreen)
 
     async def test_the_chooser_shows_brackets_in_titles_as_text(self):
         issue = next(i for i in self.fixtures["issues"] if i["identifier"] == "ENG-1")
