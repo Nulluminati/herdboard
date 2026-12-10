@@ -641,6 +641,11 @@ class FormTests(AutomationsBoardTestCase):
 class ScopeTests(AutomationsBoardTestCase):
     """The tab lists this repository's automations by default; `v` lists every automation."""
 
+    def setUp(self):
+        super().setUp()
+        # The status line tests compare the whole line, so the host's real timer must not add its notice.
+        self.enterContext(self.timer_status())
+
     def two_boards(self):
         """One automation on this repository's board and one on the inbox."""
         self.repo = self.repo_board()
