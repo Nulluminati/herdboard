@@ -369,10 +369,12 @@ class PromoteTests(PromoteBoardCase):
             ref = screen.ref
             app.submit_promote(ref, choice)
             app.submit_promote(ref, choice)
-            await settle(pilot)
-            await settle(pilot)
-            self.assertEqual(len(self.creates()), 1)
+            # The busy warning is read at once: a notification expires five wall-clock
+            # seconds after it is raised, and a slow promotion can outlive it.
+            await pilot.pause()
             self.assertIn((f"Busy: {ref} is writing", "warning"), self.notifications(app))
+            await wait_until(pilot, lambda: len(self.creates()) == 1 and not app.writing, "the promotion finishes")
+            self.assertEqual(len(self.creates()), 1)
 
     async def test_a_failure_is_a_notification_and_T_finishes_the_recorded_promotion(self):
         self.store.edit(self.target.ref, title=TITLE, body=["- [ ] Book the plumber"])
