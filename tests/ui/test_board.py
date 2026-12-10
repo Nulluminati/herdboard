@@ -1296,6 +1296,22 @@ class ErrorTests(BoardTestCase):
             self.assertEqual(self.refs(self.inbox_path)["inboxer"][1], "Done")
 
 
+class NotificationLifetimeTests(BoardTestCase):
+    """A test reads a notification when the app is idle, and idle can take seconds under load."""
+
+    async def test_a_notification_outlives_the_slowest_test_run(self):
+        # Textual reaps a toast five wall-clock seconds after it is raised, and the test helpers wait
+        # for an idle app, which can take longer than that under `pytest -n auto`. tests/conftest.py
+        # gives every test notification a lifetime that no test run reaches.
+        app = self.make_app()
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            app.notify("Busy: ttgj is writing", severity="warning")
+            await pilot.pause()
+            notification = next(n for n in app._notifications if n.message == "Busy: ttgj is writing")
+            self.assertGreater(notification.timeout, 60)
+
+
 class InitAssistTests(BoardTestCase):
     def make_unboarded_app(self):
         identity = RepoIdentity("github.com/acme/web", "github.com", ("acme", "web"))

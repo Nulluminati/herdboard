@@ -15,6 +15,18 @@ os.environ.pop("HERDR_PANE_ID", None)
 
 
 @pytest.fixture(autouse=True)
+def _notifications_outlive_the_test(monkeypatch):
+    """Every test notification lasts longer than any test run.
+
+    Textual reaps a toast five wall-clock seconds after it is raised, and tests read notifications
+    after waiting for an app to go idle, which can take longer than that under `pytest -n auto`.
+    No test checks that a toast times out."""
+    from textual.app import App
+
+    monkeypatch.setattr(App, "NOTIFICATION_TIMEOUT", 3600.0)
+
+
+@pytest.fixture(autouse=True)
 def _pi_has_every_extension(request, monkeypatch):
     """No test runs the real `pi --help`: pi reports every pi-extensions flag unless the test patches it.
 
