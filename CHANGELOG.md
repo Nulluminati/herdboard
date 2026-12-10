@@ -6,6 +6,8 @@ All notable changes to herdboard are in this file. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-10
+
 ### Added
 
 - The Automations tab lists only the automations of this repository's board. `v`
@@ -13,6 +15,16 @@ All notable changes to herdboard are in this file. The format follows
   repository's. A new automation starts on this repository's board, or on the
   inbox in the all mode. The status line names the mode, for example
   `1 of 2 · this repo · v: all`.
+
+### Changed
+
+- Factory reviewers write their findings to `findings.json` and the approver
+  writes its verdict to `approval.json`. herdboard checks both files, and a
+  reviewer or approver whose file is missing or invalid gets one prompt to
+  repair it. The Markdown findings and verdict are no longer read. Lenses move
+  to the optional `lenses` key of the verification contract. A run that started
+  before the evidence policy stops at the approver and gives the restart
+  command.
 
 ### Fixed
 
@@ -24,6 +36,15 @@ All notable changes to herdboard are in this file. The format follows
 - A local merge refuses a bare main checkout with the same error. Without this,
   herdboard fast-forwarded the base branch with `git update-ref`, which left the
   checkout's files behind.
+- The board now sees new inline review comments on a pull request review that
+  has more than 100 of them. herdboard read the oldest 100 comments, so newer
+  comments got no mark, no notification and no prompt to the card's agent.
+- One pull request that `gh` fails to read no longer stops the board from
+  reading the others. That pull request keeps its last state and the board
+  tries it again a minute later.
+- herdboard refuses JSON that nests deeper than 100 levels. On Python 3.14 such
+  a file reached an error message, and that message then crashed with
+  `RecursionError`.
 
 ### Removed
 
