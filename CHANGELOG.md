@@ -6,6 +6,17 @@ All notable changes to herdboard are in this file. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `herdboard start` never remembers or uses a card worktree as a repository
+  checkout, and it drops the worktrees that an older herdboard saved in
+  `checkouts.json`. A bare main checkout (`core.bare = true`) now stops a start
+  with a `checkout_bare` error that names the checkout, instead of starting from
+  a sibling card worktree and its branch.
+- A local merge refuses a bare main checkout with the same error. Without this,
+  herdboard fast-forwarded the base branch with `git update-ref`, which left the
+  checkout's files behind.
+
 ## [0.4.0] - 2026-12-08
 
 ### Added

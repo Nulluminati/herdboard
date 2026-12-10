@@ -1206,12 +1206,24 @@ class StartTests(unittest.TestCase):
                 if status:
                     self.assertIn(output, str(raised.exception))
 
-    def test_bare_and_submodule_checkout_fallback(self):
+    def test_a_worktree_of_a_bare_main_checkout_names_the_bare_checkout(self):
         bare = self.root / "bare.git"
         subprocess.run(["git", "clone", "--bare", "-q", str(self.repo), str(bare)], check=True, capture_output=True)
         work = self.root / "bare-work"
         subprocess.run(["git", "-C", str(bare), "worktree", "add", "-q", str(work)], check=True, capture_output=True)
-        self.assertEqual(start._main_checkout(work), work)
+        self.assertEqual(start._main_checkout(work), bare)
+        with self.assertRaises(start.StartError) as raised:
+            start._remember(work)
+        self.assertEqual(raised.exception.code, "checkout_bare")
+        self.assertIn(f"main checkout {bare} is bare (core.bare = true)", str(raised.exception))
+        start.register_checkout(work)
+        identity = repo_identity(work).identity
+        data = json.loads((start.state_dir() / "checkouts.json").read_text())
+        self.assertNotIn(identity, data, "a worktree of a bare main checkout is not remembered")
+
+    def test_a_submodule_is_its_own_main_checkout(self):
+        bare = self.root / "bare.git"
+        subprocess.run(["git", "clone", "--bare", "-q", str(self.repo), str(bare)], check=True, capture_output=True)
         sub = self.repo / "sub"
         subprocess.run(
             [
@@ -1230,6 +1242,53 @@ class StartTests(unittest.TestCase):
             capture_output=True,
         )
         self.assertEqual(start._main_checkout(sub), sub)
+
+    def test_a_card_worktree_is_never_remembered_when_the_main_checkout_is_bare(self):
+        work = self.root / "other-card"
+        subprocess.run(
+            ["git", "-C", str(self.repo), "worktree", "add", "-qb", "other-card", str(work)],
+            check=True,
+            capture_output=True,
+        )
+        subprocess.run(["git", "-C", str(self.repo), "config", "core.bare", "true"], check=True, capture_output=True)
+        start.register_checkout(work)
+        registry = start.state_dir() / "checkouts.json"
+        entries = json.loads(registry.read_text())[repo_identity(self.repo).identity]
+        self.assertEqual([e["path"] for e in entries], [str(self.repo)])
+        with self.assertRaises(start.StartError) as raised:
+            self.starter.start(self.card.ref, no_agent=True)
+        self.assertEqual(raised.exception.code, "checkout_bare")
+        self.assertIn(f"main checkout {self.repo} is bare (core.bare = true)", str(raised.exception))
+        self.assertEqual(raised.exception.steps_done, ["repository"])
+        for checkout in (self.repo, work):
+            with self.subTest(checkout=checkout), self.assertRaises(start.StartError) as raised:
+                self.starter.start(self.card.ref, checkout=checkout, no_agent=True)
+            self.assertEqual(raised.exception.code, "checkout_bare")
+            self.assertIn(f"main checkout {self.repo} is bare (core.bare = true)", str(raised.exception))
+
+    def test_a_remembered_worktree_is_not_used_as_a_checkout(self):
+        work = self.root / "other-card"
+        subprocess.run(
+            ["git", "-C", str(self.repo), "worktree", "add", "-qb", "other-card", str(work)],
+            check=True,
+            capture_output=True,
+        )
+        identity = repo_identity(self.repo).identity
+        registry = start.state_dir() / "checkouts.json"
+        registry.write_text(
+            json.dumps(
+                {
+                    identity: [
+                        {"path": str(self.repo), "last_seen": 1},
+                        {"path": str(work), "last_seen": 2},
+                    ]
+                }
+            )
+        )
+        self.assertEqual(self.starter._checkout(identity, None), self.repo)
+        self.assertEqual(self.starter._checkout(identity, None, {"checkout": str(work)}), self.repo)
+        start.register_checkout(self.repo)
+        self.assertEqual([e["path"] for e in json.loads(registry.read_text())[identity]], [str(self.repo)])
 
     def test_resolved_worktree_paths_reuse_workspace(self):
         self.starter.start(self.card.ref, no_agent=True)

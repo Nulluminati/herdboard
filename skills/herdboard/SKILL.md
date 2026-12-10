@@ -256,6 +256,7 @@ Errors are JSON on stdout: `{"error": {"code": "...", "message": "..."}}`. Exit 
 | `already_promoted` | The todo already has a Linear issue (its `promoted` field, shown as `→ ENG-123`). Tell the user. |
 | `not_a_todo` | `promote` takes a todo, not a Linear issue. |
 | `checkout_unknown` | `start` does not know where the repository is. Ask the user for the path, then use `--checkout PATH`. |
+| `checkout_bare` | The repository's main checkout is bare (`core.bare = true`), so it has no work tree. Nothing started and nothing merged. Tell the user to run `git -C PATH config core.bare false`, then retry. |
 | `invalid_branch` | The `--base` value is not a valid Git branch name. Ask the user for a local branch. |
 | `base_unknown` | The base is not a local branch, or the checkout has no branch, or an old start record has no base. Ask the user which local branch to use, then run `start` with `--base BRANCH`. |
 | `upstream_failed` | Git could not set the base as the branch upstream. Tell the user the message. Running `start` again retries. |

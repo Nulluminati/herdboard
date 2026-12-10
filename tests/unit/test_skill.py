@@ -164,6 +164,7 @@ class SkillTests(unittest.TestCase):
             "ambiguous_state",
             "no_state",
             "checkout_unknown",
+            "checkout_bare",
             "repo_required",
             "herdr_unavailable",
             "herdr_error",

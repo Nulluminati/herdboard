@@ -686,7 +686,22 @@ def _lock(name=".starts.lock", wait=0):
         handle.close()
 
 
+def _is_bare(path) -> bool:
+    """Whether `path` is a bare repository: it has no work tree to check a branch out in."""
+    return _git(Path(path), "rev-parse", "--is-bare-repository") == "true"
+
+
+def _bare_message(path) -> str:
+    return f"main checkout {path} is bare (core.bare = true); run `git -C {path} config core.bare false`"
+
+
 def _main_checkout(directory):
+    """The main checkout of the repository that holds `directory`, or None outside a repository.
+
+    A linked worktree and a submodule are not main checkouts, so each resolves to the checkout that
+    holds its work tree. A bare main checkout has no work tree, so it comes back as it is, and the
+    caller reports it instead of taking a worktree that happens to be there.
+    """
     common = _git(Path(directory), "rev-parse", "--path-format=absolute", "--git-common-dir")
     if common is None:
         return None
@@ -695,8 +710,16 @@ def _main_checkout(directory):
     top = _git(main, "rev-parse", "--show-toplevel")
     if top and Path(top).resolve() == main.resolve():
         return main
+    if _is_bare(main):
+        return main
     current = _git(Path(directory), "rev-parse", "--show-toplevel")
     return Path(current) if current else None
+
+
+def _is_main_checkout(path) -> bool:
+    """Whether `path` is the main checkout of its repository, not a linked worktree or a submodule."""
+    main = _main_checkout(path)
+    return main is not None and main.resolve() == Path(path).resolve()
 
 
 def _links_show(meta, issue) -> bool:
@@ -710,16 +733,29 @@ def _links_show(meta, issue) -> bool:
 
 
 def _remember(directory, expected=None):
+    """Remember the main checkout of `directory`'s repository as a checkout of that repository.
+
+    A linked worktree is remembered as its main checkout, never as a checkout itself, and a bare
+    main checkout is refused: neither is a place where a card can start.
+    """
     identity = repo_identity(Path(directory))
     if identity is None or (expected is not None and identity.identity != expected):
         raise StartError(f"{directory}: checkout does not match repository {expected}", "checkout_unknown")
     main = _main_checkout(directory)
     if main is None:
         raise StartError(f"{directory}: not a working checkout", "checkout_unknown")
+    if _is_bare(main):
+        raise StartError(_bare_message(main) + ", or use --checkout PATH", "checkout_bare")
     path = state_dir() / "checkouts.json"
     with _lock(wait=0.2):
         data = _read(path)
-        entries = [e for e in _entries(data.get(identity.identity)) if Path(e["path"]).resolve() != main.resolve()]
+        # A worktree that an older herdboard saved is dropped: only a main checkout is a checkout.
+        entries = [
+            e
+            for e in _entries(data.get(identity.identity))
+            if Path(e["path"]).resolve() != main.resolve()
+            and (not Path(e["path"]).exists() or _is_main_checkout(Path(e["path"])))
+        ]
         entries.append({"path": str(main), "last_seen": time.time()})
         data[identity.identity] = entries
         _write(path, data)
@@ -1078,20 +1114,27 @@ class Starter:
             print(f"herdboard: warning: cannot pin {issue['identifier']} to {where}: {error}", file=sys.stderr)
 
     def _checkout(self, identity, explicit, record=None):
+        """The main checkout that a card starts in: a worktree is never a checkout, and a bare one is an error."""
         if explicit:
             return _remember(Path(explicit).expanduser(), identity)
+        candidates = []
         stored = (record or {}).get("checkout")
         if stored:
-            path = Path(stored)
-            found = repo_identity(path) if path.exists() else None
-            if found and found.identity == identity:
-                return path
+            candidates.append(Path(stored))
         entries = _entries(_read(state_dir() / "checkouts.json").get(identity))
-        for entry in sorted(entries, key=lambda e: e["last_seen"], reverse=True):
-            path = Path(entry["path"])
+        candidates.extend(Path(e["path"]) for e in sorted(entries, key=lambda e: e["last_seen"], reverse=True))
+        bare = None
+        for path in candidates:
             found = repo_identity(path) if path.exists() else None
-            if found and found.identity == identity:
+            if found is None or found.identity != identity:
+                continue
+            if _is_bare(path):
+                bare = bare or path
+                continue
+            if _is_main_checkout(path):
                 return path
+        if bare is not None:
+            raise StartError(_bare_message(bare) + ", or use --checkout PATH", "checkout_bare")
         if self.prompt_checkout:
             answer = self.prompt_checkout(identity)
             if answer:

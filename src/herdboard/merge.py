@@ -30,6 +30,8 @@ from .start import (
     REPOLESS,
     Starter,
     StartError,
+    _bare_message,
+    _is_bare,
     _lock,
     _read,
     _write,
@@ -663,6 +665,10 @@ class Merger:
         return {"pr_url": url, "pr_action": "writing", **written}
 
     def _merge_local(self, card, ref, key, record, worktree, checkout, branch, base):
+        # A bare main checkout has no work tree, so a fast-forward would move the branch and leave
+        # the checkout's files behind: `git update-ref` does not touch them.
+        if _is_bare(checkout):
+            raise MergeError(_bare_message(checkout) + ", then merge again", "checkout_bare")
         # One local merge into a repository at a time: a second merge that rebased onto the same old base
         # could not fast-forward.
         with _lock(".merge-" + safe_key(str(Path(checkout).resolve())) + ".lock", wait=MERGE_WAIT_SECONDS):

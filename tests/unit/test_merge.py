@@ -104,6 +104,22 @@ class MergeLocalTests(MergeTestCase):
         self.assertEqual(raised.exception.code, "base_dirty")
         self.assertEqual(self.git(self.worktree, "rev-parse", "HEAD"), head)
 
+    def test_a_bare_main_checkout_stops_a_local_merge(self):
+        # A bare main checkout has no work tree to fast-forward, so `git update-ref` would move the
+        # base branch while the checkout's files stay behind.
+        self.started()
+        base = self.main_branch()
+        old = self.git(self.repo, "rev-parse", base)
+        head = self.commit(self.worktree, "a.txt", "a\n", "feat: a")
+        self.git(self.repo, "config", "core.bare", "true")
+        with self.assertRaises(merge.MergeError) as raised:
+            self.merger.merge(self.card.ref)
+        self.assertEqual(raised.exception.code, "checkout_bare")
+        self.assertIn(f"main checkout {self.repo} is bare (core.bare = true)", str(raised.exception))
+        self.assertEqual(self.git(self.repo, "rev-parse", base), old)
+        self.assertTrue(self.worktree.exists())
+        self.assertEqual(self.git(self.worktree, "rev-parse", "HEAD"), head)
+
     def test_two_cards_of_one_repository_merge_at_the_same_time(self):
         self.started()
         self.commit(self.worktree, "a.txt", "a\n", "feat: a")
