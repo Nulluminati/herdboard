@@ -67,7 +67,7 @@ class UnknownTypeError(HerdboardError):
 
 
 class IoError(HerdboardError):
-    """A board, config or note file cannot be read or written."""
+    """A board or config file cannot be read or written."""
 
     code = "io"
 

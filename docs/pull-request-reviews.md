@@ -39,7 +39,7 @@ Keys on the list:
 | `/` | Search GitHub for open PRs: words match the title and the description, and GitHub qualifiers such as `author:octo`, `draft:true`, `label:bug` or `review-requested:@me` work. `enter` searches from page 1 |
 | `r` | Read GitHub again. The list also reads the current page once a minute |
 | `escape` | Close the search box, else clear the search, else go back to the board |
-| `G` | Go to the Notes tab (see [Notes](notes.md)) |
+| `G` | Go to the [Automations tab](automations.md) |
 
 The icons follow `icon_style` in the config: Nerd Font icons with `nerd`, plain symbols (● ◌ ◆ … ✓ ✗ ↑) otherwise. When the "Herdr Agent Icons Max" font of the [agent-icons](../agent-icons/README.md) plugin is installed, a local agent review shows the logo of its agent.
 

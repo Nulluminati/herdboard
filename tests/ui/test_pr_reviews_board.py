@@ -17,7 +17,6 @@ from herdboard.board import (
     ConfirmScreen,
     HerdboardApp,
     ModelScreen,
-    NotesScreen,
     PullRequestDetailScreen,
     PullRequestRow,
     PullRequestsScreen,
@@ -109,7 +108,7 @@ class PullRequestBoardTests(PilotTestCase):
         self.assertIsInstance(app.screen, PullRequestsScreen)
         return app.screen
 
-    async def test_capital_g_opens_the_list_and_goes_on_to_the_notes_and_automations(self):
+    async def test_capital_g_opens_the_list_and_goes_on_to_automations(self):
         app = self.app()
         async with app.run_test() as pilot:
             screen = await self.open(app, pilot)
@@ -124,9 +123,6 @@ class PullRequestBoardTests(PilotTestCase):
             self.assertTrue(rows[0][2].startswith("Fix login timeout"))
             self.assertIn(" bug ", rows[0][2])
             self.assertEqual([len(row) for row in rows], [len(PR_FIELDS)] * 2)
-            await pilot.press("G")
-            await pilot.pause()
-            self.assertIsInstance(app.screen, NotesScreen)
             await pilot.press("G")
             await pilot.pause()
             self.assertIsInstance(app.screen, AutomationsScreen)

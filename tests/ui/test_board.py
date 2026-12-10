@@ -844,8 +844,9 @@ class ActionTests(BoardTestCase):
             await pilot.pause()
             titles = [w.plain for w in app.screen.query(".help-section")]
         self.assertEqual(titles, [title for title, _ in HELP_SECTIONS])
-        for title in ("Board", "Card detail", "Pull requests", "Pull request detail", "Notes", "Mouse"):
+        for title in ("Board", "Card detail", "Pull requests", "Pull request detail", "Automations", "Mouse"):
             self.assertIn(title, titles)
+        self.assertNotIn("Notes", titles)
 
 
 class ReloadTests(BoardTestCase):

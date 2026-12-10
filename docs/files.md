@@ -6,7 +6,6 @@
     inbox/                          # todos that belong to no repository
     acme-api/                       # one board per repository
       board.toml                    # the settings, the columns and the card order
-      notes.md                      # the board's note
       cards/
         t3m9/                       # one folder per card; the folder name is the card ID
           card.md                   # the title, fields and details
@@ -20,6 +19,8 @@
   .herdboard/work/<id>/             # the folder of a card without a repository; deleted at `finish`
   .herdboard.lock                   # the store lock
 ```
+
+The former Notes tab saved `notes.md` in each board folder, including `boards/inbox/` for the global note. Removing the tab leaves those files in place.
 
 `board.toml` holds the board settings and the columns. Only `board.toml` says which column holds a card, and in which order:
 

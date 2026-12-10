@@ -17,6 +17,11 @@ All notable changes to herdboard are in this file. The format follows
   herdboard fast-forwarded the base branch with `git update-ref`, which left the
   checkout's files behind.
 
+### Removed
+
+- Removed the Notes scratchpad tab. Existing `notes.md` files stay in their
+  board folders. `G` now cycles from Board to Pull requests to Automations.
+
 ## [0.4.0] - 2026-12-08
 
 ### Added

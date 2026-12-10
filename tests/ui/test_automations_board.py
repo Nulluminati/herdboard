@@ -1,4 +1,4 @@
-"""The Automations tab: G goes there after the Notes tab, the list of automations, and its keys."""
+"""The Automations tab: navigation, the list of automations, and its keys."""
 
 import unittest
 from itertools import pairwise, product
@@ -14,7 +14,6 @@ from herdboard.board import (
     ConfirmScreen,
     KeyBar,
     ModelScreen,
-    NotesScreen,
     PullRequestsScreen,
     TabBar,
 )
@@ -31,34 +30,31 @@ class AutomationsBoardTestCase(TabTestCase):
         return automations.add(self.store, **fields)
 
     async def open_tab(self, app, pilot):
-        await pilot.press("G", "G", "G")
+        await pilot.press("G", "G")
         await self.settle(app, pilot)
         self.assertIsInstance(app.screen, AutomationsScreen)
         return app.screen
 
 
 class TabTests(AutomationsBoardTestCase):
-    async def test_G_cycles_board_prs_notes_automations_board(self):
+    async def test_G_cycles_board_prs_automations_board(self):
         app = self.app()
         async with app.run_test(size=(160, 30)) as pilot:
             await self.settle(app, pilot)
             seen = []
-            for _ in range(5):
+            for _ in range(4):
                 seen.append(self.tab(app))
                 await pilot.press("G")
                 await self.settle(app, pilot)
                 kinds = [type(screen) for screen in app.screen_stack]
-                self.assertLessEqual(
-                    sum(kind in kinds for kind in (PullRequestsScreen, NotesScreen, AutomationsScreen)), 1, kinds
-                )
+                self.assertLessEqual(sum(kind in kinds for kind in (PullRequestsScreen, AutomationsScreen)), 1, kinds)
                 self.assertLessEqual(len(app.screen_stack), 2)
-            self.assertEqual(seen, ["board", "prs", "notes", "automations", "board"])
+            self.assertEqual(seen, ["board", "prs", "automations", "board"])
 
     async def test_a_click_on_each_tab_goes_there_from_each_tab(self):
         # Each tab follows each tab once in this walk, so one click per step covers every ordered pair.
-        walk = ["board", "automations", "automations", "notes", "automations", "prs", "automations", "board", "notes"]
-        walk += ["notes", "prs", "notes", "board", "prs", "prs", "board", "board"]
-        tabs = ("board", "prs", "notes", "automations")
+        walk = ["board", "board", "prs", "prs", "automations", "automations", "prs", "board", "automations", "board"]
+        tabs = ("board", "prs", "automations")
         self.assertEqual(set(pairwise(walk)), set(product(tabs, repeat=2)))
         app = self.app()
         async with app.run_test(size=(160, 30)) as pilot:
@@ -74,7 +70,7 @@ class TabTests(AutomationsBoardTestCase):
         app = self.app()
         async with app.run_test(size=(160, 30)) as pilot:
             await self.settle(app, pilot)
-            for tab in ("board", "prs", "notes", "automations"):
+            for tab in ("board", "prs", "automations"):
                 app.show_tab(tab)
                 await self.settle(app, pilot)
                 stack = list(app.screen_stack)
@@ -87,7 +83,7 @@ class TabTests(AutomationsBoardTestCase):
         async with app.run_test(size=(160, 30)) as pilot:
             await self.open_tab(app, pilot)
             self.assertEqual(
-                app.screen.query_one(TabBar).tab_labels(), ["▦ Board", "⑂ Pull requests 0", "✎ Notes", "↻ Automations"]
+                app.screen.query_one(TabBar).tab_labels(), ["▦ Board", "⑂ Pull requests 0", "↻ Automations"]
             )
 
     async def test_the_board_keys_do_not_work_on_the_tab(self):
@@ -342,7 +338,7 @@ class TimerNoticeTests(AutomationsBoardTestCase):
                 screen = await self.open_tab(app, pilot)
                 await pilot.press("escape")
                 await self.settle(app, pilot)
-                await pilot.press("G", "G", "G")
+                await pilot.press("G", "G")
                 await self.settle(app, pilot)
                 self.assertIs(app.screen, screen)
                 self.assertGreater(timer.call_count, 1)

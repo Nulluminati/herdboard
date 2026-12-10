@@ -8,7 +8,6 @@ from herdboard.board import (
     HELP_SECTIONS,
     DetailScreen,
     HerdboardApp,
-    NotesScreen,
     PullRequestDetailScreen,
     PullRequestsScreen,
 )
@@ -35,7 +34,6 @@ class HelpCoverageTests(unittest.TestCase):
             (DetailScreen, ("Card detail",)),
             (PullRequestsScreen, ("Pull requests",)),
             (PullRequestDetailScreen, ("Pull request detail",)),
-            (NotesScreen, ("Notes",)),
         ]:
             listed = everywhere.union(*(help_keys(title) for title in titles))
             with self.subTest(screen=screen_class.__name__):
