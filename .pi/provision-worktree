@@ -1,0 +1,17 @@
+#!/bin/sh
+# Worktree setup hook: pi runs it once per new worker worktree, inside the
+# worker sandbox (.pi/sandbox.json), before the worker starts. The exit code
+# decides the provision result.
+# Setup scratch must use .pi/provision-tmp-XXXXXXXX (eight mktemp
+# characters): pi's Git exclusion and patch capture discard paths with that
+# name, and the tracked hook itself must not match it.
+set -eu
+# The sandbox denies reads of the home directory, so keep the uv cache and
+# temporary files in the worktree.
+setup_dir=$(mktemp -d "$PWD/.pi/provision-tmp-XXXXXXXX")
+trap 'rm -rf -- "$setup_dir"' EXIT
+export TMPDIR="$setup_dir"
+export UV_CACHE_DIR="$setup_dir/uv-cache"
+# Copy packages into .venv: links into the cache break when the trap removes it.
+export UV_LINK_MODE=copy
+uv sync --frozen
