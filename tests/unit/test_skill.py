@@ -21,6 +21,7 @@ from herdboard.model import (
     UnknownTypeError,
 )
 from herdboard.promote import AlreadyPromotedError, NotATodoError
+from herdboard.watch import WatchError
 from support.paths import ROOT
 
 SKILL = ROOT / "skills/herdboard/SKILL.md"
@@ -151,6 +152,7 @@ class SkillTests(unittest.TestCase):
                 FormatError,
                 IdentityError,
                 StateCancelledError,
+                WatchError,
             )
         }
         known.add(cli.UsageError.code)

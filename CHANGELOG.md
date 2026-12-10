@@ -6,6 +6,13 @@ All notable changes to herdboard are in this file. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `herdboard watch <id>... [--timeout SECONDS]` blocks until one of the cards
+  changes, then prints one JSON object with the change. An orchestrating agent
+  waits on several cards without polling `show`, and it sees a fix cycle that
+  stays in Review: the wait also ends on a new commit on the card's branch.
+
 ## [0.5.0] - 2026-12-10
 
 ### Added

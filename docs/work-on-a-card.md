@@ -144,6 +144,25 @@ When you change the title, the details or the attachments of a started card, her
 
 `--no-notify` on `edit` or `attach` sends no prompt. The `notice` key of the JSON result tells what happened: `null` when the card has no live agent or nothing to tell, else an object with `agent`, `pane_id`, `changes`, `status` (`sent`, `skipped` or `failed`), `reason` (`no_notify`, or `self` for an `attach` from the agent's own pane; `edit` refuses there) and `error`. When Herdr does not answer, a `skipped` notice does not prove that the agent is live. `error` is set when the status is `failed`, and also when the prompt went out but herdboard could not write the log entry. A failed prompt does not undo the change: the exit code stays 0, the text output prints a warning, and the board shows a warning.
 
+## Watch a card
+
+An orchestrating agent that runs several cards blocks with `watch` instead of polling `show`:
+
+```bash
+herdboard --json watch t1ir t7ec --timeout 3600
+```
+
+The wait ends on the first tick that finds a change in any named card. A change is a move to another column or board, a change of the card text, an attachment added or removed, the archive state, a new activity log entry, or a new commit on the card's branch. The commit matters for a fix cycle: a builder that stays in Review and only commits changes no card file. A deleted card ends the wait with the change `{"kind": "gone"}` and the card `null`.
+
+The JSON object has four keys:
+
+- `reason`: `change`, or `timeout` when `--timeout` ran out first. Both exit with code 0.
+- `refs`: the watched cards, in the order that you gave them.
+- `changed`: one entry for each card that changed, keyed by its reference. `changes` is the list of change records, `card` is the card as `show` gives it, and `log` holds the activity log entries added since the wait started.
+- `baseline`: the state of every watched card at the start of the wait: `column`, `board`, `archived`, `log_count`, `log_last` and `head`. Compare it with the `show` output that you took before the wait to see a change that landed in between.
+
+`watch` prints nothing before the wait ends, so `--json` gives one object. Run it again for the next change. `--timeout` takes seconds. There is no default timeout, and `--timeout 0` returns at once. Linear issues are refused with `watch_linear`: herdboard learns of a Linear change only when it fetches from Linear, so run `show` for one.
+
 ## Details pane
 
 Each card agent and each planner gets a small read-only pane on top, labeled `details - <id>`. Herdr draws its border and label, so the pane draws none of its own. It shows the card without going back to the board:

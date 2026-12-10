@@ -166,6 +166,24 @@ class GitChangesTests(WorktreeCase):
         folder.mkdir()
         self.assertIsNone(git_changes.worktree_changes(folder, "main", "feat/x"))
 
+    def test_head_is_the_commit_of_the_worktree(self):
+        found = subprocess.run(
+            ["git", "-C", str(self.worktree), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+        )
+        self.assertEqual(git_changes.head(self.worktree), found.stdout.strip())
+        (self.worktree / "app.py").write_text("one\ntwo\nthree\nfour\n")
+        self.commit()
+        after = subprocess.run(
+            ["git", "-C", str(self.worktree), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+        )
+        self.assertNotEqual(after.stdout.strip(), found.stdout.strip())
+        self.assertEqual(git_changes.head(self.worktree), after.stdout.strip())
+
+    def test_head_of_a_folder_that_is_not_a_git_repository_gives_none(self):
+        folder = self.root / "plain"
+        folder.mkdir()
+        self.assertIsNone(git_changes.head(folder))
+
 
 class MarkTests(WorktreeCase):
     def setUp(self):

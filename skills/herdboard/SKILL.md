@@ -35,9 +35,12 @@ herdboard --json list --view all           # every board and your Linear issues
 herdboard --json list --view mine          # Linear issues assigned to the user
 herdboard --json list --column "In progress"
 herdboard --json show tep3                 # also the last 10 activity log entries; --log shows all
+herdboard --json watch tep3 t5aa --timeout 600   # block until one of the cards changes
 herdboard --json list --archived           # the archived todos of this repository's board
 herdboard --json search "login timeout"    # open Linear issues of the user's teams; ENG-123 finds one issue
 ```
+
+A `watch` blocks until one of the named cards changes its column or board, its text, its attachments, its archive state, its activity log or its branch commits. It prints one JSON object: `reason` (`change` or `timeout`), `changed` keyed by card reference (each with `changes`, `card` and the new `log` entries), and `baseline`, the state of every watched card at the start. Run it again for the next change. A Linear issue is refused with `watch_linear`.
 
 ## Write
 
@@ -247,6 +250,7 @@ Errors are JSON on stdout: `{"error": {"code": "...", "message": "..."}}`. Exit 
 | `linear_archive` | herdboard archives only todos. Tell the user. |
 | `duplicate_id` | Two card folders have the same todo ID. Tell the user to run `herdboard doctor`. |
 | `not_found` | Run `list` to get the correct reference, or ask the user for the column. |
+| `watch_linear` | herdboard watches todos on disk only. Run `show <id>` for a Linear issue, or ask the user to tell you when it changes. |
 | `conflict` | The card changed, or another write holds the lock. Run `show` again, then retry once. |
 | `ambiguous_state` | Several Linear states match the column. The error lists `candidates`. Ask the user which one, then run the command again with `--state NAME`. |
 | `linear_unknown` | The write may have happened. Do not run it again. Tell the user to check the issue in Linear. For a new issue, give them `issue_id`. |

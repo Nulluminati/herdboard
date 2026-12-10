@@ -72,6 +72,12 @@ def _untracked_lines(path: Path) -> int | None:
     return data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
 
 
+def head(worktree: Path) -> str | None:
+    """The commit at the branch HEAD of a worktree. None when a Git command fails."""
+    found = _git(worktree, "rev-parse", "HEAD")
+    return found.strip() if found else None
+
+
 def worktree_changes(worktree: Path, base: str | None, branch: str | None) -> Changes | None:
     """The changes in the worktree since its branch left the base: the record base, else the branch
     upstream. None when a Git command fails or the base is unknown."""

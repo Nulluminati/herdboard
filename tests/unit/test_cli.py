@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -7,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from herdboard import activity, cli, start
+from herdboard import activity, cli, start, watch
 from herdboard.config import load_config
 from herdboard.model import ConflictError, IoError
 from herdboard.store import Store
@@ -453,6 +455,80 @@ class CommandTests(CliTestCase):
         self.assertIn("tags: errand", lines)
         data = self.run_json("show", card["ref"], directory=self.plain)
         self.assertEqual(data["card"]["ref"], card["ref"])
+
+    def test_watch_refuses_a_linear_identifier(self):
+        data = self.run_json("watch", "ENG-123", expect=1)
+        self.assertEqual(data["error"]["code"], "watch_linear")
+        self.assertIn("herdboard --json show ENG-123", data["error"]["message"])
+
+    def test_watch_fails_at_once_for_an_unknown_ref(self):
+        data = self.run_json("watch", "tzzz", expect=1)
+        self.assertEqual(data["error"]["code"], "not_found")
+
+    def test_watch_prints_one_json_object_after_a_change(self):
+        ref = self.run_json("add", "buy milk", directory=self.plain)["card"]["ref"]
+        out = io.StringIO()
+        seen = threading.Event()
+        read = watch.snapshot
+
+        def snapshot(*args, **kwargs):
+            value = read(*args, **kwargs)
+            # Only after the baseline read, so that the move below cannot land inside it.
+            seen.set()
+            return value
+
+        def run():
+            # The redirect is process-global, so only the thread redirects while it runs.
+            with contextlib.redirect_stdout(out):
+                cli.main(["--config", str(self.config), "-C", str(self.plain), "--json", "watch", ref])
+
+        with mock.patch.object(watch, "POLL_SECONDS", 0.01), mock.patch.object(watch, "snapshot", snapshot):
+            thread = threading.Thread(target=run, daemon=True)
+            thread.start()
+            self.assertTrue(seen.wait(30), "the watch did not start")
+            Store(load_config(self.config)).move(ref, "In progress")
+            thread.join(30)
+            self.assertFalse(thread.is_alive(), "the watch did not end")
+        data = json.loads(out.getvalue())
+        self.assertEqual(data["reason"], "change")
+        self.assertEqual(data["refs"], [ref])
+        entry = data["changed"][ref]
+        self.assertEqual(entry["changes"][0]["kind"], "column")
+        self.assertEqual((entry["changes"][0]["from"], entry["changes"][0]["to"]), ("Backlog", "In progress"))
+        self.assertEqual(entry["card"]["ref"], ref)
+        self.assertEqual(entry["card"]["column"], "In progress")
+        self.assertEqual(data["baseline"][ref]["column"], "Backlog")
+
+    def test_watch_reports_a_timeout_without_changing_anything(self):
+        ref = self.run_json("add", "buy milk", directory=self.plain)["card"]["ref"]
+        data = self.run_json("watch", ref, "--timeout", "0")
+        self.assertEqual(data["reason"], "timeout")
+        self.assertEqual(data["changed"], {})
+        self.assertEqual(data["baseline"][ref]["column"], "Backlog")
+
+    def test_watch_text_output_after_a_change(self):
+        ref = self.run_json("add", "buy milk", directory=self.plain)["card"]["ref"]
+        out = io.StringIO()
+        seen = threading.Event()
+        read = watch.snapshot
+
+        def snapshot(*args, **kwargs):
+            value = read(*args, **kwargs)
+            seen.set()
+            return value
+
+        def run():
+            with contextlib.redirect_stdout(out):
+                cli.main(["--config", str(self.config), "-C", str(self.plain), "watch", ref])
+
+        with mock.patch.object(watch, "POLL_SECONDS", 0.01), mock.patch.object(watch, "snapshot", snapshot):
+            thread = threading.Thread(target=run, daemon=True)
+            thread.start()
+            self.assertTrue(seen.wait(30), "the watch did not start")
+            activity.append(Store(load_config(self.config)), ref, "Fix finding 2", "claude")
+            thread.join(30)
+            self.assertFalse(thread.is_alive(), "the watch did not end")
+        self.assertRegex(out.getvalue(), rf"^{ref}: log \d{{4}}-\d\d-\d\d \d\d:\d\d · claude · Fix finding 2\n$")
 
     def test_show_names_the_agent_and_model_that_the_card_started_with(self):
         card = self.run_json("add", "buy", directory=self.plain)["card"]

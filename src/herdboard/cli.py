@@ -26,6 +26,7 @@ from . import (
     plan,
     pr_reviews,
     pr_write,
+    watch,
 )
 from . import start as start_module
 from .agent_review import AgentReviewer
@@ -134,6 +135,12 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("ref")
     sub.add_argument("--log", action="store_true", help="show every activity log entry, not the last 10")
     sub.add_argument("--offline", action="store_true", help="read Linear from the cache only")
+
+    sub = command("watch", "block until one of the cards changes")
+    sub.add_argument("refs", nargs="+", metavar="ref")
+    sub.add_argument(
+        "--timeout", type=float, metavar="SECONDS", help="stop the wait after SECONDS (default: no timeout)"
+    )
 
     sub = command("move", "move a card to a column, or a todo to another board")
     sub.add_argument("ref")
@@ -919,6 +926,25 @@ def _cmd_show(ctx: _Context) -> dict:
         "factory": factory.summary(factory.factory_state(card.ref)),
         "work": _card_work(card.ref),
     }
+
+
+def _cmd_watch(ctx: _Context) -> dict:
+    args = ctx.args
+    if args.timeout is not None and args.timeout < 0:
+        raise UsageError("--timeout must be zero or more seconds")
+    refs = list(dict.fromkeys(args.refs))
+    for ref in refs:
+        if LINEAR_REF.match(ref):
+            raise watch.WatchError(
+                f"herdboard watches todos on disk only: {ref} is a Linear issue. "
+                f"Run `herdboard --json show {ref}` for it, or ask the user to tell you when it changes"
+            )
+    result = watch.wait(ctx.store, ctx.config, refs, timeout=args.timeout)
+    changed = {}
+    for ref, entry in result["changed"].items():
+        card = entry["card"]
+        changed[ref] = {**entry, "card": _card_dict(card) if card is not None else None}
+    return {**result, "changed": changed}
 
 
 def _cmd_log(ctx: _Context) -> dict:
@@ -2118,6 +2144,7 @@ COMMANDS = {
     "list": _cmd_list,
     "add": _cmd_add,
     "show": _cmd_show,
+    "watch": _cmd_watch,
     "move": _cmd_move,
     "done": _cmd_done,
     "delete": _cmd_delete,
@@ -2200,6 +2227,30 @@ def _render_notice(notice: dict | None) -> None:
         print(f"herdboard: warning: Could not tell agent {notice['agent']}: {notice['error']}", file=sys.stderr)
 
 
+def _render_watch_change(ref: str, change: dict) -> None:
+    """One line of a watch's text output, one per change."""
+    kind = change["kind"]
+    if kind == "gone":
+        print(f"{ref}: gone")
+    elif kind == "column":
+        print(f"{ref}: {change['from']} → {change['to']}")
+    elif kind == "board":
+        print(f"{ref}: board {change['from']} → {change['to']}")
+    elif kind == "archived":
+        print(f"{ref}: {'archived' if change['to'] else 'unarchived'}")
+    elif kind == "text":
+        print(f"{ref}: text {', '.join(change['fields'])}")
+    elif kind == "attachments":
+        parts = [f"+{name}" for name in change["added"]] + [f"-{name}" for name in change["removed"]]
+        print(f"{ref}: attachments {' '.join(parts)}")
+    elif kind == "log":
+        for entry in change["entries"]:
+            print(f"{ref}: log {entry['time']} · {entry['author']} · {entry['message'].splitlines()[0]}")
+    elif kind == "commit":
+        before, after = change["from"], change["to"]
+        print(f"{ref}: commit {before[:7] if before else 'none'} → {after[:7] if after else 'none'}")
+
+
 def _render(command: str, result: dict, as_json: bool, action: str | None = None) -> None:
     if command in ("board", "sidebar-refresh", "restore-panes"):
         return
@@ -2227,6 +2278,16 @@ def _render(command: str, result: dict, as_json: bool, action: str | None = None
             print("Steps done: " + ", ".join(result["steps_done"]))
         return
     if command in ("review-wait", "pr-wait", "plan-wait", "pr-review-wait", "mockup-view", "factory-wait"):
+        return
+    if command == "watch":
+        if as_json:
+            _emit_json(result)
+        elif result["reason"] == "timeout":
+            print(f"No change: {', '.join(result['refs'])}.")
+        else:
+            for ref, entry in result["changed"].items():
+                for change in entry["changes"]:
+                    _render_watch_change(ref, change)
         return
     if command == "details":
         if "exit_code" in result:

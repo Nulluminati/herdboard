@@ -7,6 +7,7 @@
 | `herdboard add "title" [--body TEXT \| --body-file PATH] [--type NAME] [--tag NAME]... [--due YYYY-MM-DD] [--board] [--column] [--position top\|bottom] [--parent ID]` | Add a todo. Default board: the parent's board, else the repository board, else the inbox |
 | `herdboard add --linear "title" [--body TEXT \| --body-file PATH] [--type NAME] [--team] [--project] [--label] [--column] [--state]` | Create a Linear issue assigned to you. In a repository with one linked project, that project and its labels are the default |
 | `herdboard show <id> [--log]` | Show a card, its attachments and its last 10 log entries. `--log` shows them all |
+| `herdboard watch <id>... [--timeout SECONDS]` | Block until one of the cards changes its column, text, attachments, archive state, activity log or branch commits. Print the change and exit 0. `--timeout` stops the wait with `"reason": "timeout"`. Linear issues are not watched |
 | `herdboard move <id> <column> [--position top\|bottom] [--state]` | Move a card to a column |
 | `herdboard move <id> --up\|--down` | Move a todo up or down in its column |
 | `herdboard move <id> [column] --board NAME` | Move a todo, with its card folder, to another board. A started card cannot move. A parent with sub-cards cannot move, also when a sub-card is archived |
