@@ -13,19 +13,34 @@ import sys
 from pathlib import Path
 
 
-def find_pane_id(value):
-    """The first `pane_id` string anywhere in the event context, or None."""
+def find_field(value, name):
+    """The first non-empty string field `name` anywhere in the event payload, or None."""
     if isinstance(value, dict):
-        found = value.get("pane_id")
+        found = value.get(name)
         if isinstance(found, str) and found:
             return found
         value = list(value.values())
     if isinstance(value, list):
         for item in value:
-            found = find_pane_id(item)
+            found = find_field(item, name)
             if found:
                 return found
     return None
+
+
+def event_workspace() -> str | None:
+    """The workspace of the event's pane. Herdr gives an event hook its payload in
+    HERDR_PLUGIN_EVENT_JSON; HERDR_PLUGIN_CONTEXT_JSON names only the focused pane.
+    A payload without a workspace ID gives the prefix of its pane ID (`wMQ` of `wMQ:p2`)."""
+    try:
+        event = json.loads(os.environ.get("HERDR_PLUGIN_EVENT_JSON") or "{}")
+    except ValueError:
+        return None
+    workspace = find_field(event, "workspace_id")
+    if workspace:
+        return workspace
+    pane = find_field(event, "pane_id") or os.environ.get("HERDR_PANE_ID")
+    return pane.split(":", 1)[0] if pane and ":" in pane else None
 
 
 def started_workspaces() -> set:
@@ -42,12 +57,7 @@ def started_workspaces() -> set:
 
 
 def main() -> int:
-    try:
-        context = json.loads(os.environ.get("HERDR_PLUGIN_CONTEXT_JSON") or "{}")
-    except ValueError:
-        context = {}
-    pane = find_pane_id(context)
-    workspace = pane.split(":", 1)[0] if pane and ":" in pane else None
+    workspace = event_workspace()
     if workspace is None or workspace not in started_workspaces():
         return 0
     root = os.environ.get("HERDR_PLUGIN_ROOT") or str(Path(__file__).resolve().parents[1])

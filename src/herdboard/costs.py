@@ -54,12 +54,15 @@ def path(config: Config, ref: str) -> Path:
 
 
 def _valid(entry) -> bool:
+    """True for a session entry with the shape that `record` writes."""
     return (
         isinstance(entry, dict)
         and isinstance(entry.get("pane"), str)
-        and isinstance(entry.get("session"), (str, type(None)))
+        and "session" in entry
+        and isinstance(entry["session"], (str, type(None)))
         and isinstance(entry.get("cost"), (int, float))
-        and not isinstance(entry.get("cost"), bool)
+        and not isinstance(entry["cost"], bool)
+        and math.isfinite(entry["cost"])
     )
 
 
@@ -120,7 +123,7 @@ def record(store, ref: str, agents: list[dict]) -> dict:
         sessions = ledger["sessions"]
         changed = False
         for pane, session, kind, cost in found:
-            entry = next((e for e in sessions if e["pane"] == pane and e["session"] == session), None)
+            entry = next((e for e in sessions if e["pane"] == pane and e.get("session") == session), None)
             if entry is None:
                 sessions.append({"pane": pane, "session": session, "agent": kind, "cost": cost, "seen": seen})
                 changed = True

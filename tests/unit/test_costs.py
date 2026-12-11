@@ -93,6 +93,23 @@ class LedgerTests(CostTestCase):
         (self.folder / "cost.json").write_text('{"sessions": [{"cost": "x"}, 4]}', encoding="utf-8")
         self.assertEqual(costs.read(self.store.config, "t3m9"), {"sessions": []})
 
+    def test_a_ledger_entry_without_the_writers_keys_or_a_finite_cost_reads_empty(self):
+        for entry in (
+            {"pane": "w1:p1", "cost": 1.0},
+            {"session": "s1", "cost": 1.0},
+            {"pane": "w1:p1", "session": "s1", "cost": float("inf")},
+            {"pane": "w1:p1", "session": "s1", "cost": float("nan")},
+            {"pane": "w1:p1", "session": "s1", "cost": True},
+        ):
+            with self.subTest(entry=entry):
+                self.write_ledger([entry])
+                self.assertEqual(costs.read(self.store.config, "t3m9"), {"sessions": []})
+
+    def test_record_replaces_a_malformed_ledger_without_an_error(self):
+        self.write_ledger([{"pane": "w1:p1", "cost": 1.0}])
+        costs.record(self.store, "t3m9", [agent("w1:p1", "$0.50")])
+        self.assertEqual(costs.total(costs.read(self.store.config, "t3m9")), (0.5, 1))
+
     def test_a_card_without_a_folder_reads_empty(self):
         self.assertEqual(costs.read(self.store.config, "tzzz"), {"sessions": []})
 
