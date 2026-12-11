@@ -21,6 +21,7 @@ from . import (
     decision,
     factory,
     git_changes,
+    hooks,
     mockup,
     notices,
     plan,
@@ -524,6 +525,59 @@ def build_parser() -> argparse.ArgumentParser:
     found.add_argument("--remove", metavar="NAME", help="remove the attachment with this name")
     found = action("timer", "install, remove or check the OS timer that runs the tick every 5 minutes")
     found.add_argument("timer_action", choices=["install", "remove", "status"])
+
+    sub = command("hook", "manage hooks: run a command, a notification or an automation when a board event happens")
+    # `exec` is internal: the metavar leaves it out of the help.
+    actions = sub.add_subparsers(
+        dest="action", required=True, parser_class=_Parser, metavar="{list,add,edit,remove,on,off,test}"
+    )
+
+    def hook_action(name: str, help: str | None) -> argparse.ArgumentParser:
+        found = actions.add_parser(name, help=help) if help else actions.add_parser(name)
+        _add_global_options(found, suppress=True)
+        return found
+
+    def hook_fields(found: argparse.ArgumentParser, adding: bool) -> None:
+        clear = "" if adding else "; an empty value clears it"
+        found.add_argument("--name", required=adding, help="what the hook does, for the list")
+        found.add_argument("--event", required=adding, choices=hooks.EVENTS, help="the event that fires the hook")
+        found.add_argument("--to", help=f"card.moved only: the column that the card enters; default: any{clear}")
+        found.add_argument("--board", help=f"a board name or inbox; default: every board{clear}")
+        found.add_argument(
+            "--action",
+            dest="hook_action",
+            required=adding,
+            choices=hooks.ACTIONS,
+            help="run a shell command, show a Herdr notification, or run an automation now",
+        )
+        # Not `command` or `action`: the parsers keep the subcommands there.
+        found.add_argument(
+            "--command", dest="hook_command", help="run only: the shell command, with HERDBOARD_* variables"
+        )
+        found.add_argument("--automation", help="automation only: the ID of the automation to run")
+        found.add_argument(
+            "--timeout",
+            type=int,
+            help=f"run only: kill the command after this many seconds, 1 to {hooks.MAX_TIMEOUT}"
+            + (f" (default: {hooks.DEFAULT_TIMEOUT})" if adding else ""),
+        )
+
+    hook_action("list", "list the hooks with their last runs")
+    hook_fields(hook_action("add", "add a hook"), adding=True)
+    found = hook_action("edit", "change a hook")
+    found.add_argument("id")
+    hook_fields(found, adding=False)
+    found = hook_action("remove", "remove a hook")
+    found.add_argument("id")
+    found.add_argument("--yes", action="store_true", help="remove without asking")
+    hook_action("on", "switch a hook on").add_argument("id")
+    hook_action("off", "switch a hook off; it keeps its settings").add_argument("id")
+    found = hook_action("test", "fire a hook once for a card, whether it is on and its filters match or not")
+    found.add_argument("id")
+    found.add_argument("card")
+    found = hook_action("exec", None)
+    found.add_argument("id")
+    found.add_argument("--event-file", required=True, type=Path)
 
     sub = command("doctor", "check boards, configuration, Linear links and state")
     sub.add_argument(
@@ -2133,6 +2187,100 @@ def _automation_text(action: str, result: dict) -> str:
     return _automation_line(result["automation"])
 
 
+def _hook_changes(ctx: _Context, adding: bool) -> dict:
+    """The hook fields that the options give. In an edit, an empty --to or --board clears it."""
+    args = ctx.args
+    changes = {}
+    for key in ("name", "event", "automation", "timeout"):
+        if getattr(args, key) is not None:
+            changes[key] = getattr(args, key)
+    if args.hook_action is not None:
+        changes["action"] = args.hook_action
+    if args.hook_command is not None:
+        changes["command"] = args.hook_command
+    for key in ("to", "board"):
+        if getattr(args, key) is not None:
+            changes[key] = getattr(args, key) or None
+    if not adding and not changes:
+        raise UsageError("Give at least one field to change")
+    return changes
+
+
+def _cmd_hook(ctx: _Context) -> dict:
+    args, store = ctx.args, ctx.store
+    name = args.action
+    if name == "list":
+        return {"hooks": hooks.listing(store)}
+    if name == "add":
+        return {"hook": hooks.add(store, **_hook_changes(ctx, adding=True))}
+    if name == "edit":
+        return {"hook": hooks.edit(store, args.id, **_hook_changes(ctx, adding=False))}
+    if name == "remove":
+        found = hooks.get(ctx.config, args.id)
+        if not args.yes:
+            if args.json or not _interactive():
+                raise ConfirmationRequired(f"Removing {found.id} needs --yes without a terminal.")
+            if not _confirm(f"Remove hook {found.id}: {found.name}? [y/N] "):
+                return {"removed": None}
+        return {"removed": hooks.remove(store, args.id)}
+    if name in ("on", "off"):
+        return {"hook": hooks.set_enabled(store, args.id, name == "on")}
+    if name == "test":
+        return hooks.test(store, args.id, args.card)
+    path = args.event_file if args.event_file.is_absolute() else ctx.directory / args.event_file
+    return hooks.execute(store, args.id, path, config_file=config_path(args.config))
+
+
+def hook_event_text(item: dict) -> str:
+    """The event of a hook, with its column: `card.moved → Review`."""
+    return f"{item['event']} → {item['to']}" if item.get("to") else item["event"]
+
+
+def hook_action_text(item: dict) -> str:
+    """The action of a hook: `run: <command>`, `notify` or `automation: <id>`."""
+    if item["action"] == "run":
+        return f"run: {item.get('command') or ''}"
+    if item["action"] == "automation":
+        return f"automation: {item.get('automation') or ''}"
+    return item["action"]
+
+
+def _hook_line(item: dict) -> str:
+    state = "on " if item["enabled"] else "off"
+    return (
+        f"{item['id']}  {state}  {item['name']}  "
+        f"({hook_event_text(item)}; {item.get('board') or 'all boards'}; {hook_action_text(item)})"
+    )
+
+
+def _hook_text(action: str, result: dict) -> str:
+    if action == "list":
+        lines = []
+        for entry in result["hooks"]:
+            last = " ".join(filter(None, (entry["last_card"], entry["last_result"])))
+            lines.append(f"{_hook_line(entry)}  last: {_short_time(entry['last_run'])} {last}".rstrip())
+        return "\n".join(lines) if lines else "No hooks. Add one with `herdboard hook add`."
+    if action == "remove":
+        removed = result["removed"]
+        return f"Removed {removed['id']}: {removed['name']}" if removed else "Nothing removed."
+    if action == "test":
+        return (
+            f"{result['hook']}: fired {result['event']['event']} for {result['card']}. "
+            f"The result goes to the card's log."
+        )
+    if action == "exec":
+        return f"{result['hook']}: {result['result']}"
+    return _hook_line(result["hook"])
+
+
+def _hook_json(result: dict) -> dict:
+    data = dict(result)
+    for key in ("hook", "removed"):
+        if key in data and isinstance(data[key], hooks.Hook):
+            data[key] = hooks.fields(data[key])
+    return data
+
+
 def _automation_json(result: dict) -> dict:
     data = dict(result)
     for key in ("automation", "removed"):
@@ -2186,6 +2334,7 @@ COMMANDS = {
     "pr-review-go": _cmd_pr_review_go,
     "pr-review-finish": _cmd_pr_review_finish,
     "automation": _cmd_automation,
+    "hook": _cmd_hook,
 }
 
 
@@ -2314,6 +2463,13 @@ def _render(command: str, result: dict, as_json: bool, action: str | None = None
             _emit_json(_automation_json(result))
         elif "exit_code" not in result:
             print(_automation_text(action, result))
+        return
+    if command == "hook":
+        data = _hook_json(result)
+        if as_json:
+            _emit_json(data)
+        else:
+            print(_hook_text(action, data))
         return
     if command == "move" and result.get("factory_ready"):
         if as_json:
