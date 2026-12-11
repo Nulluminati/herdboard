@@ -1527,6 +1527,8 @@ class Starter:
         if record.get("mode") != mode or (mode == NEW_REPO and record.get("new_repo_path") != str(path)):
             record = {"steps_done": []}
         record["ref"] = card.ref
+        # Hook events name the card by its title, also after the card is gone.
+        record["title"] = card.title
         record["mode"] = mode
         if mode == NEW_REPO:
             record["new_repo_path"] = str(path)
@@ -1572,6 +1574,8 @@ class Starter:
         if record.get("mode") != NEW_REPO or record.get("new_repo_path") != str(path):
             record = {"steps_done": []}
         record["ref"] = card.ref
+        # Hook events name the card by its title, also after the card is gone.
+        record["title"] = card.title
         record["mode"] = NEW_REPO
         record["new_repo_path"] = str(path)
 
@@ -1664,6 +1668,8 @@ class Starter:
             record["mode"] = REPO
             record.pop("new_repo_path", None)
             record["ref"] = card.ref
+            # Hook events name the card by its title, also after the card is gone.
+            record["title"] = card.title
 
             def save(step):
                 if step not in record["steps_done"]:

@@ -1485,6 +1485,7 @@ class NewRepositoryStartTests(unittest.TestCase):
         record = json.loads((start.state_dir() / "starts.json").read_text())[self.card.ref]
         self.assertEqual(record["mode"], "repo")
         self.assertNotIn("new_repo_path", record)
+        self.assertEqual(record["title"], self.card.title)
 
     def test_the_default_path_comes_from_the_card_title(self):
         result = self.starter.start(self.card.ref, new_repo=True)

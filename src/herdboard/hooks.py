@@ -444,9 +444,29 @@ def _card_place(store, ref: str) -> tuple[str | None, str | None]:
     return card.board, card.title
 
 
+def place(store, ref: str) -> dict:
+    """The card's board and title, for an event that fires after its start record is gone. Best effort:
+    what cannot be read is left out, and the event then looks it up itself."""
+    try:
+        board, title = _card_place(store, ref)
+    except Exception:
+        return {}
+    return {key: value for key, value in (("board", board), ("title", title)) if value is not None}
+
+
+# Event fields and the start record fields they come from.
+RECORD_FIELDS = {
+    "checkout": "checkout",
+    "worktree": "worktree_path",
+    "branch": "branch",
+    "base": "base",
+    "pr_url": "pr_url",
+}
+
+
 def event_for(store, name: str, ref: str, data: dict) -> dict:
-    """The event that a hook gets: its name, the card, its board and title, the time, and `data` without
-    the values that are not known."""
+    """The event that a hook gets: its name, the card, its board and title, the time, the fields of the
+    card's start record that `data` does not name, and `data`. Values that are not known are left out."""
     board, title = _card_place(store, ref)
     event = {
         "event": name,
@@ -455,6 +475,9 @@ def event_for(store, name: str, ref: str, data: dict) -> dict:
         "title": title,
         "time": datetime.now().astimezone().isoformat(timespec="seconds"),
     }
+    found = find_record(ref)
+    if found is not None:
+        event.update({key: found[1].get(field) for key, field in RECORD_FIELDS.items() if key not in data})
     event.update({key: value for key, value in data.items() if value is not None})
     return {key: value for key, value in event.items() if value is not None}
 
@@ -558,16 +581,6 @@ def test(store, hook_id: str, ref: str) -> dict:
             data["column"] = card.column
     else:
         ref = ref.upper()
-    found = find_record(ref)
-    if found is not None:
-        record = found[1]
-        data.update(
-            checkout=record.get("checkout"),
-            worktree=record.get("worktree_path"),
-            branch=record.get("branch"),
-            base=record.get("base"),
-            pr_url=record.get("pr_url"),
-        )
     event = event_for(store, item.event, ref, data)
     _dispatch(store, item, event)
     return {"hook": item.id, "card": ref, "event": event}

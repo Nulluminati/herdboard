@@ -1384,8 +1384,9 @@ class HookLocalMergeTests(MergeTestCase):
         self.assertEqual(
             merged.kwargs,
             {
+                # `merge` removes the worktree at once, so the command runs in the checkout.
                 "checkout": str(self.repo),
-                "worktree": str(self.worktree),
+                "worktree": None,
                 "branch": self.branch,
                 "base": main,
                 "head": head,
@@ -1396,6 +1397,27 @@ class HookLocalMergeTests(MergeTestCase):
         self.assertEqual(finished.kwargs["checkout"], str(self.repo))
         self.assertEqual(finished.kwargs["branch"], self.branch)
         self.assertEqual(finished.kwargs["base"], main)
+        self.assertEqual(finished.kwargs["board"], self.store.board_name(self.board))
+        self.assertEqual(finished.kwargs["title"], self.card.title)
+
+    def test_hook_a_linear_finish_gets_the_board_of_its_repository(self):
+        from herdboard import hooks
+
+        path = start.state_dir() / "starts.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        repository = self.store.board_meta(self.board).repo
+        path.write_text(
+            json.dumps({"ENG-7": {"ref": "ENG-7", "mode": "repoless", "title": "Fix it", "repository": repository}})
+        )
+        self.assertEqual(
+            hooks.place(self.store, "ENG-7"), {"board": self.store.board_name(self.board), "title": "Fix it"}
+        )
+        with patch.object(merge.Merger, "_done"), patch.object(merge, "work_folder", return_value=self.root / "none"):
+            self.merger.finish("ENG-7")
+        [finished] = self.events("card.finished")
+        self.assertEqual(
+            (finished.kwargs["board"], finished.kwargs["title"]), (self.store.board_name(self.board), "Fix it")
+        )
 
     def test_hook_a_conflict_fires_no_merge(self):
         self.started()
@@ -1469,8 +1491,53 @@ class HookPullRequestTests(PullRequestTestCase):
         merge.refresh_pr_states(store=self.store)
         self.fire.assert_not_called()
 
+    def events(self, name):
+        return [call for call in self.fire.call_args_list if call.args[1] == name]
+
+    def ends(self):
+        """The merge and finish events in order, without the move to Done."""
+        return [call.args[1] for call in self.fire.call_args_list if call.args[1] != "card.moved"]
+
     def test_hook_finish_of_a_merged_pull_request_fires_card_finished(self):
         self.gh.state = "MERGED"
         self.merger.finish(self.card.ref)
-        [call] = [call for call in self.fire.call_args_list if call.args[1] == "card.finished"]
+        [call] = self.events("card.finished")
         self.assertEqual(call.kwargs["pr_url"], self.gh.url)
+
+    def test_hook_finish_before_the_poll_fires_card_merged_then_card_finished(self):
+        self.gh.state = "MERGED"
+        self.merger.finish(self.card.ref)
+        self.assertEqual(self.ends(), ["card.merged", "card.finished"])
+        [merged] = self.events("card.merged")
+        self.assertEqual(merged.kwargs["pr_url"], self.gh.url)
+        self.assertIsNone(merged.kwargs["worktree"])
+
+    def test_hook_finish_after_the_poll_fires_card_merged_once(self):
+        self.gh.state = "MERGED"
+        self.age_check(61)
+        merge.refresh_pr_states(store=self.store)
+        self.merger.finish(self.card.ref)
+        self.assertEqual(self.ends(), ["card.merged", "card.finished"])
+
+    def test_hook_a_late_open_answer_does_not_undo_a_merge(self):
+        late = {"state": "open", "head": "abc", "ci": None, "new_comments": 0, "private": False}
+        late.update(latest=None, more=False)
+        reads = []
+
+        def read(record):
+            reads.append(record)
+            if len(reads) == 1:
+                # A second board reads the pull request after it merged, and saves that first.
+                merge.refresh_pr_states(store=self.store)
+                return late
+            return dict(late, state="merged")
+
+        self.age_check(61)
+        with patch.object(merge, "_read_pr", read):
+            merge.refresh_pr_states(store=self.store)
+            path = start.state_dir() / "starts.json"
+            [record] = json.loads(path.read_text()).values()
+            self.assertEqual(record["pr_state"], "merged")
+            self.age_check(61)
+            merge.refresh_pr_states(store=self.store)
+        self.assertEqual(len(self.events("card.merged")), 1)

@@ -250,6 +250,59 @@ class FireTests(HookTestCase):
         self.add()
         self.assertEqual(hooks.fire(self.store, "card.merged", "t999"), [])
 
+    def write_record(self, key, **record):
+        path = start.state_dir() / "starts.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({key: record}), encoding="utf-8")
+
+    def test_an_event_gets_the_fields_of_the_start_record(self):
+        card = self.card()
+        self.write_record(
+            card.ref,
+            ref=card.ref,
+            checkout="/repo",
+            worktree_path="/repo-wt",
+            branch="feat/x",
+            base="main",
+            pr_url="https://example.com/pr/1",
+        )
+        self.add(event="card.moved")
+        hooks.fire(self.store, "card.moved", card.ref, column="Doing")
+        _, event = self.started[0]
+        self.assertEqual(
+            {key: event.get(key) for key in ("checkout", "worktree", "branch", "base", "pr_url", "column")},
+            {
+                "checkout": "/repo",
+                "worktree": "/repo-wt",
+                "branch": "feat/x",
+                "base": "main",
+                "pr_url": "https://example.com/pr/1",
+                "column": "Doing",
+            },
+        )
+
+    def test_a_field_that_the_event_names_wins_over_the_record(self):
+        card = self.card()
+        self.write_record(card.ref, ref=card.ref, checkout="/repo", worktree_path="/repo-wt", branch="feat/x")
+        self.add()
+        hooks.fire(self.store, "card.merged", card.ref, worktree=None, branch="feat/y")
+        _, event = self.started[0]
+        self.assertNotIn("worktree", event)
+        self.assertEqual((event["checkout"], event["branch"]), ("/repo", "feat/y"))
+
+    def test_a_linear_event_gets_the_title_of_its_record(self):
+        self.write_record("ENG-7", ref="ENG-7", title="Fix the login", repository="acme/none")
+        self.add()
+        hooks.fire(self.store, "card.merged", "ENG-7")
+        _, event = self.started[0]
+        self.assertEqual((event["card"], event["title"]), ("ENG-7", "Fix the login"))
+        self.assertNotIn("board", event)
+
+    def test_place_reads_the_board_and_title_and_never_raises(self):
+        card = self.card()
+        self.assertEqual(hooks.place(self.store, card.ref), {"board": "inbox", "title": "Fix the login"})
+        self.assertEqual(hooks.place(self.store, "t999"), {})
+
     def test_hooks_with_a_duplicate_or_unsafe_id_never_fire(self):
         card = self.card()
         good = self.add()

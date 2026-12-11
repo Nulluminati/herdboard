@@ -15,7 +15,7 @@ Events fire only for changes that herdboard makes: the board, the CLI, an agent'
 | Event | When | Cards |
 |---|---|---|
 | `card.moved` | A card enters another column: a move, `done`, a start, a merge or a factory run that moves it. A move inside its column fires nothing | Todos only |
-| `card.merged` | A local merge fast-forwards the base, or the board sees that the card's pull request merged on GitHub | Todos and Linear issues |
+| `card.merged` | A local merge fast-forwards the base, or the board or `finish` sees that the card's pull request merged on GitHub. It fires once for each merge | Todos and Linear issues |
 | `card.finished` | `finish` (or a local merge, which finishes the card) removed the worktree and moved the card to Done | Todos and Linear issues |
 | `factory.done` | A factory run ended: with the approver's verdict (`approve`, `changes needed`), or with the status `stopped` or `failed` | Todos and Linear issues |
 
@@ -45,7 +45,7 @@ A `run` command gets these variables. Each is set only when the event knows it.
 | `HERDBOARD_BOARD` | The card's board |
 | `HERDBOARD_COLUMN` | `card.moved`: the column that the card entered |
 | `HERDBOARD_CHECKOUT` | The repository's main checkout |
-| `HERDBOARD_WORKTREE` | The card's worktree, while it exists |
+| `HERDBOARD_WORKTREE` | The card's worktree, while it exists. A local merge and `card.finished` have none: `merge` and `finish` remove it |
 | `HERDBOARD_BRANCH` | The card's branch |
 | `HERDBOARD_BASE` | The base branch |
 | `HERDBOARD_PR_URL` | The card's pull request |
@@ -76,7 +76,7 @@ Run a script with the factory verdict:
 
 ```bash
 herdboard hook add --name "Factory verdict" --event factory.done --action run \
-  --command '~/bin/verdict.sh "$HERDBOARD_CARD" "${HERDBOARD_VERDICT:-$(jq -r .status <<<"$HERDBOARD_EVENT_JSON")}"'
+  --command '~/bin/verdict.sh "$HERDBOARD_CARD" "${HERDBOARD_VERDICT:-$(printf %s "$HERDBOARD_EVENT_JSON" | jq -r .status)}"'
 ```
 
 ## Loops

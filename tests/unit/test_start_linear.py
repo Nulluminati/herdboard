@@ -42,6 +42,11 @@ class StartLinearTests(WriteCliCase):
         self.assertEqual(result["worktree_path"], result2["worktree_path"])
         self.assertEqual(len(self.inputs("IssueUpdate")), 1)
 
+    def test_the_start_record_keeps_the_title_for_hook_events(self):
+        self.run_json("start", "ENG-1", "--no-agent", directory=self.repo)
+        _, record = start.find_record("ENG-1")
+        self.assertEqual(record["title"], self.issue("ENG-1")["title"])
+
     def test_the_move_gets_the_state_that_prepare_resolved(self):
         from herdboard.linear_writes import LinearWriter
 

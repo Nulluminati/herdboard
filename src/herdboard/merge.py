@@ -438,6 +438,10 @@ def refresh_pr_states(now: float | None = None, store=None, config_file: Path | 
                 if feedback is None:
                     # A failed read keeps what the board knew.
                     continue
+                if record.get("pr_state") == "merged":
+                    # Another board saved the merge after this read began: a merge is final, and this
+                    # older answer must not open the pull request again.
+                    continue
                 if feedback["state"] == "merged" and record.get("pr_state") != "merged":
                     merged.append(dict(record, ref=record.get("ref") or key))
                 record["pr_state"] = feedback["state"]
@@ -721,7 +725,8 @@ class Merger:
             "card.merged",
             ref,
             checkout=str(checkout),
-            worktree=str(worktree),
+            # `merge` removes the worktree right after this, so the hook runs in the checkout.
+            worktree=None,
             branch=branch,
             base=base,
             head=head,
@@ -775,11 +780,18 @@ class Merger:
             activity.append(self.store, ref, f"Branch {branch} kept: it is not merged.", "herdboard")
         self._done(card, ref)
         activity.append(self.store, ref, "Finished.", "herdboard")
+        # Read before the start record goes: a Linear issue's board comes from it.
+        place = hooks.place(self.store, ref)
         with _lock(wait=2):
             records = _read(state_dir() / "starts.json")
-            records.pop(key, None)
+            saved = records.pop(key, None)
             _write(state_dir() / "starts.json", records)
-        hooks.fire(self.store, "card.finished", ref, checkout=str(checkout), branch=branch, base=base, pr_url=pr_url)
+        # Under the poll's lock: when the poll did not see the merge, nothing else will.
+        unseen = bool(pr_url) and merged and not (isinstance(saved, dict) and saved.get("pr_state") == "merged")
+        data = {"checkout": str(checkout), "worktree": None, "branch": branch, "base": base, "pr_url": pr_url}
+        if unseen:
+            hooks.fire(self.store, "card.merged", ref, **place, **data)
+        hooks.fire(self.store, "card.finished", ref, **place, **data)
         return {"worktree_removed": present, "branch_deleted": deleted}
 
     def _finish_repoless(self, card, ref, key, record):
@@ -806,11 +818,13 @@ class Merger:
                 raise MergeError(f"{folder}: cannot remove the card folder: {error}", "io") from error
         self._done(card, ref)
         activity.append(self.store, ref, "Finished.", "herdboard")
+        # Read before the start record goes: a Linear issue's board comes from it.
+        place = hooks.place(self.store, ref)
         with _lock(wait=2):
             records = _read(state_dir() / "starts.json")
             records.pop(key, None)
             _write(state_dir() / "starts.json", records)
-        hooks.fire(self.store, "card.finished", ref, mode=record.get("mode") or REPOLESS)
+        hooks.fire(self.store, "card.finished", ref, **place, mode=record.get("mode") or REPOLESS)
         return {"worktree_removed": True, "branch_deleted": False, "mode": record.get("mode") or REPOLESS}
 
     def _remove_worktree(self, record, worktree):
