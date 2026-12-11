@@ -6,6 +6,16 @@ All notable changes to herdboard are in this file. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- herdboard records what the coding agents spent on each card, from the cost
+  that Herdr shows for each agent pane in the card's workspace. The board
+  shows the total in a card's corner, the details pane at the end of its
+  second line, and `herdboard show` in a `cost` line and key. `finish` logs
+  `Total cost: $x.xx (N sessions).`. The cost needs the Claude Code status
+  line, pi's Herdr extension or the codex-usage plugin. See
+  [docs/board.md](docs/board.md#card-cost).
+
 ## [0.6.0] - 2026-12-11
 
 ### Added

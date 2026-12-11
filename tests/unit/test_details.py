@@ -8,7 +8,7 @@ import unittest
 from datetime import datetime
 from unittest import mock
 
-from herdboard import activity, details, restore, start
+from herdboard import activity, costs, details, restore, start
 from herdboard.config import Config
 from herdboard.store import CardView
 from support.herdboard_cli import CliTestCase
@@ -122,6 +122,16 @@ class DetailsLinesTests(unittest.TestCase):
         self.assertEqual(lines[1], "no start record for t123")
         self.assertEqual(lines[2], "plan.md")
 
+    def test_the_start_line_ends_with_the_cost(self):
+        data = {"ref": "t123", "card": card(), "record": RECORD, "attachments": [], "log": [], "cost": 4.2149}
+        lines = plain(details.details_lines(data, 120, 20))
+        self.assertEqual(lines[1], "claude opus (high) · t123-fix-login-timeout → main · PR #12 open · $4.21")
+
+    def test_a_finished_card_shows_its_cost_without_a_record(self):
+        data = {"ref": "t123", "card": card(), "record": None, "attachments": [], "log": [], "cost": 0.5}
+        lines = plain(details.details_lines(data, 80, 10))
+        self.assertEqual(lines[1], "no start record for t123 · $0.50")
+
     def test_a_missing_card_is_one_dim_line(self):
         data = {"ref": "t123", "card": None, "record": None, "attachments": [], "log": []}
         lines = details.details_lines(data, 80, 10)
@@ -188,6 +198,13 @@ class DetailsDataTests(StoreCase, unittest.TestCase):
         data = details.details_data(self.store, self.config, "ENG-12", linear_card=lambda ref: issue)
         self.assertIs(data["card"], issue)
 
+    def test_details_data_has_the_recorded_cost(self):
+        ref = self.card.ref
+        self.assertIsNone(details.details_data(self.store, self.config, ref)["cost"])
+        agents = [{"agent": "claude", "pane_id": "w1:p1", "tokens": {"claude_cost": "$1.50"}}]
+        costs.record(self.store, ref, agents)
+        self.assertEqual(details.details_data(self.store, self.config, ref)["cost"], 1.5)
+
     def test_watched_paths(self):
         ref = self.card.ref
         paths = details.watched_paths(self.config, ref, self.card.path)
@@ -198,6 +215,7 @@ class DetailsDataTests(StoreCase, unittest.TestCase):
                 self.card.path / "cards" / ref / "card.md",
                 activity.log_path(self.config, ref),
                 self.card.path / "cards" / ref / "attachments",
+                self.card.path / "cards" / ref / "cost.json",
                 self.root / "state" / "herdboard" / "starts.json",
             ],
         )

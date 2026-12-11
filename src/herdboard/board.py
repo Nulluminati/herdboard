@@ -53,6 +53,7 @@ from . import (
     agent_states,
     attachments,
     automations,
+    costs,
     factory,
     git_changes,
     hooks,
@@ -779,7 +780,11 @@ def card_face(
         icon.append(f" {logo}")
     heading = Text(title or card.title, style=muted)
     corner = Text(style="dim")
+    if card.cost is not None:
+        corner.append(costs.label(card.cost))
     if card.has_attachments:
+        if corner:
+            corner.append(" ")
         # Nerd Font cards show the paperclip alone.
         corner.append(ICONS["attachment"] if icon_style == "nerd" else ATTACHMENT_MARK)
     if corner:
@@ -6252,6 +6257,7 @@ class HerdboardApp(App):
             ordered.append(archive)
         mark_planning([card for data in ordered for card in data.cards])
         attachments.mark(self.store.config, [card for data in ordered for card in data.cards])
+        costs.mark(self.store.config, [card for data in ordered for card in data.cards])
         agent_states.mark([card for data in ordered for card in data.cards])
         git_changes.mark([card for data in ordered for card in data.cards])
         return ordered
@@ -6497,6 +6503,7 @@ class HerdboardApp(App):
                     card.pr_writing,
                     card.planning,
                     card.has_attachments,
+                    card.cost,
                     card.agent,
                     card.planned,
                     card.reviewed,
@@ -6515,6 +6522,7 @@ class HerdboardApp(App):
             await asyncio.to_thread(mark_removed, cards)
             await asyncio.to_thread(mark_planning, cards)
             await asyncio.to_thread(attachments.mark, self.store.config, cards)
+            await asyncio.to_thread(costs.mark, self.store.config, cards)
             await asyncio.to_thread(agent_states.mark, cards)
             await asyncio.to_thread(git_changes.mark, cards)
         except HerdboardError as error:

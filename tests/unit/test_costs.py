@@ -10,7 +10,7 @@ from unittest import mock
 
 from herdboard import costs, start
 from herdboard.config import load_config
-from herdboard.store import Store
+from herdboard.store import CardView, Store
 from support.herdboard_store import write_board
 
 
@@ -134,6 +134,21 @@ class LedgerTests(CostTestCase):
         costs.record(self.store, "t3m9", [agent("w1:p2", "$2.00", "s2")])
         self.assertEqual(costs.total(costs.read(self.store.config, "t3m9")), (3.0, 2))
         self.assertFalse((self.folder / "cost.json").exists())
+
+
+class MarkTests(CostTestCase):
+    def test_mark_sets_the_cost_of_cards_with_a_ledger_also_archived_and_linear(self):
+        costs.record(self.store, "t3m9", [agent("w1:p1", "$1.00")])
+        self.store.archive("t3m9")
+        linear = self.root / "todos" / ".herdboard" / "linear" / "ENG-12"
+        linear.mkdir(parents=True)
+        (linear / "cost.json").write_text(json.dumps({"sessions": [{"pane": "p", "session": None, "cost": 2.5}]}))
+        cards = [
+            CardView(ref=ref, board="b", path=None, column="Todo", title="x", checked=False, due=None, tags=[], body=[])
+            for ref in ("t3m9", "ENG-12", "tzzz")
+        ]
+        costs.mark(self.store.config, cards)
+        self.assertEqual([c.cost for c in cards], [1.0, 2.5, None])
 
 
 class CaptureTests(CostTestCase):

@@ -110,6 +110,18 @@ class CardFaceTests(unittest.TestCase):
         lines = rendered(board.CardWidget(item, False), width=20)
         self.assertEqual([line.rstrip() for line in lines], ["○         files tveq", "Improve Auto tab", "titles"])
 
+    def test_a_card_with_a_cost_shows_it_dim_before_the_attachment_mark_and_the_id(self):
+        item = card(cost=4.2149, has_attachments=True)
+        plain = rendered(board.CardWidget(item, False), width=30)[0]
+        self.assertTrue(plain.rstrip().endswith(f"$4.21 {board.ATTACHMENT_MARK} t123"), plain)
+        cost_style = next(style for text, style in first_row(board.CardWidget(card(cost=4.2149), False)) if "$" in text)
+        self.assertIn("dim", cost_style)
+        lines = rendered(board.CardWidget(card(cost=0.5), False), width=20)
+        self.assertEqual(lines[0].rstrip(), "○         $0.50 t123")
+
+    def test_a_card_without_a_cost_shows_no_dollar(self):
+        self.assertNotIn("$", "\n".join(rendered(board.CardWidget(card(has_attachments=True), False))))
+
     def test_cards_have_no_menu_marker(self):
         for style in ("full", "compact"):
             with self.subTest(style=style):

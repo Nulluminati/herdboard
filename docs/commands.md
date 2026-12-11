@@ -20,6 +20,7 @@
 | `herdboard plan <id> [--agent claude\|pi\|codex] [--model] [--thinking] [--repo] [--no-repo] [--new-repo [PATH]] [--checkout PATH] [--base BRANCH]` | Plan the card with an agent in a tab in its worktree, or in its card folder when it has no repository |
 | `herdboard restore-panes` | Run the details view and the board again in the panes that Herdr restores as shells. Herdr runs it at startup |
 | `herdboard sidebar-refresh` | Report the Herdr sidebar tokens of the started cards again. Herdr runs it at startup and when it finds an agent |
+| `herdboard record-cost [--workspace ID]` | Record the [agent cost](board.md#card-cost) of the started cards from Herdr's cost tokens. With `--workspace`, only the card whose start record names that workspace. Herdr runs it when an agent pane in a started card's workspace changes state |
 | `herdboard delete <id> [--yes]` | Delete a todo: its card folder, with its log and attachments. A started card cannot be deleted |
 | `herdboard archive <id>` / `archive --done [--board NAME]` | Move a todo to its board's archive, or every card in the done column |
 | `herdboard unarchive <id> [--yes]` | Move an archived todo back to its board's done column. `--yes` also moves an archived parent back without a question |
@@ -67,6 +68,7 @@
 - Every command takes `--json`, `--config FILE` and `-C DIR` (run as if in `DIR`).
 - With `--json`, output goes to standard output as JSON. An error has the form `{"error": {"code": "…", "message": "…"}}`. The skill lists the error codes.
 - In `show --json` and `list --json`, each card's `changes` gives the lines that its worktree changes since its branch left the base: `{"added": 12, "removed": 3, "files": 4}`. The count includes the uncommitted edits and the untracked text files. It is `null` for a card without a worktree, a card without a repository, or when Git fails. Other commands give `null`.
+- `show --json` gives `cost`: `{"total": 4.21, "sessions": [{"pane", "session", "agent", "cost", "seen"}]}`, the [agent cost](board.md#card-cost) recorded for the card. `total` is in US dollars, rounded to cents. It is `null` when no cost is recorded.
 - Exit codes: 0 success, 1 user error, 2 conflict (the card changed, the lock is held, a rebase conflict), 3 Linear error.
 - A command that asks a question in a terminal fails without a terminal or with `--json`. `delete --yes` and `migrate --yes` confirm without a question.
 

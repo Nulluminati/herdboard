@@ -12,7 +12,7 @@ from pathlib import Path
 from rich.cells import cell_len
 from rich.text import Text
 
-from . import activity, attachments
+from . import activity, attachments, costs
 from .config import Config
 from .linear_cards import LINEAR_REF
 from .linear_source import state_dir
@@ -39,13 +39,15 @@ def details_data(store, config: Config, ref: str, linear_card=None) -> dict:
         card = None
     found = find_record(ref)
     ref = card.ref if card is not None else ref
-    data = {"ref": ref, "card": card, "record": found[1] if found else None, "attachments": [], "log": []}
+    data = {"ref": ref, "card": card, "record": found[1] if found else None, "attachments": [], "log": [], "cost": None}
     if activity.LOG_REF.match(ref):
         try:
             data["attachments"] = attachments.listing(config, ref)
             data["log"] = activity.read(config, ref)
         except HerdboardError:
             pass
+        amount, count = costs.total(costs.read(config, ref))
+        data["cost"] = amount if count else None
     return data
 
 
@@ -81,7 +83,7 @@ def open_target(ref: str | None, pane: str | None) -> tuple[str, str]:
 
 
 def watched_paths(config: Config, ref: str, board_path: Path | None) -> list[Path]:
-    """The files whose change redraws the pane: the board, the card, the log, the attachments and the starts."""
+    """The files whose change redraws the pane: the board, the card, its log, attachments and cost, and the starts."""
     paths = [board_path / "board.toml"] if board_path is not None else []
     if activity.LOG_REF.match(ref):
         try:
@@ -90,7 +92,7 @@ def watched_paths(config: Config, ref: str, board_path: Path | None) -> list[Pat
             # The pane still shows the card; `doctor` reports a duplicate ID.
             folder = None
         if folder is not None:
-            paths += [folder / "card.md", folder / "log.md", folder / "attachments"]
+            paths += [folder / "card.md", folder / "log.md", folder / "attachments", folder / costs.FILE_NAME]
     return [*paths, state_dir() / "starts.json"]
 
 
@@ -138,8 +140,9 @@ def _card_line(card, width: int) -> Text:
 
 def _work_line(data: dict, width: int) -> Text:
     record = data["record"]
+    cost = [costs.label(data["cost"])] if data.get("cost") is not None else []
     if record is None:
-        return _cut(Text(f"no start record for {data['ref']}", style="dim"), width)
+        return _cut(Text(" · ".join([f"no start record for {data['ref']}", *cost]), style="dim"), width)
     agent = " ".join(part for part in (record.get("agent"), record.get("model")) if part)
     if record.get("thinking"):
         agent += f" ({record['thinking']})"
@@ -156,7 +159,7 @@ def _work_line(data: dict, width: int) -> Text:
             parts.append("CI failed")
         if comments:
             parts.append(new_comments_label(comments, more))
-    return _cut(Text(" · ".join(parts), style="dim"), width)
+    return _cut(Text(" · ".join(parts + cost), style="dim"), width)
 
 
 def _files_line(card, files: list[dict], width: int) -> Text | None:

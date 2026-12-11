@@ -149,6 +149,7 @@ The markers below the card are:
 | `↳ <parent>` | A sub-card. For a Linear sub-issue whose parent is not in the view, the marker shows the parent's identifier, such as `↳ ENG-12` |
 | `2/5 done` | A parent card and the progress of its sub-cards |
 | `≡` (top-right corner) | The card has attachments. Open the card detail to see them. With `icon_style = "nerd"`, a paperclip icon alone |
+| `$4.21` (top-right corner, dim) | The [agent cost](#card-cost) recorded for the card. A card without a recorded cost shows no amount |
 | `PR: writing` | An agent writes the pull request description. The writer's Herdr state follows, such as `PR: writing ◐` |
 | `PR open`, `PR merged`, `PR closed` | The state of the card's pull request. The board reads it at most once a minute |
 | `CI failed` (red) | The checks of the open pull request's head commit failed |
@@ -160,9 +161,28 @@ The markers below the card are:
 
 The board checks planner panes every two seconds. If Herdr cannot answer, the marker keeps the recorded planner type. A missing or unreadable planning state file hides only the planning markers, not the cards.
 
-The board checks the attachments folder at the same interval. A folder that cannot be read hides only the `≡` markers.
+The board checks the attachments folder and the cost files at the same interval. A folder that cannot be read hides only the `≡` markers and the amounts.
 
 The board counts the worktree changes at the same interval. An untracked binary file, one larger than 1 MB, a symlink, or a file that is not a regular file (such as a FIFO) does not count. When a Git command fails or runs for more than 5 seconds, or the start record has no base and the branch has no upstream, the card shows no change marker.
+
+## Card cost
+
+herdboard records what the coding agents spent on each card and shows the total in US dollars, with two decimals:
+
+- on the card, dim, in its top-right corner before the attachment mark and the ID;
+- at the end of the second line of the [details pane](work-on-a-card.md#details-pane);
+- in `herdboard show` (`cost: $4.21 (5 sessions)`) and in `show --json` (`cost`);
+- in the card log, when `herdboard finish` ends the card: `Total cost: $4.21 (5 sessions).` before `Finished.`. A card that you move to Done by hand gets no entry.
+
+herdboard prices nothing itself. It reads the session cost that Herdr shows for each agent pane: the `claude_cost` token of the Claude Code status line, the `pi_cost` token of pi's Herdr extension, and the `codex_cost` token of the codex-usage plugin (an estimate). Without these tokens, a card has no cost.
+
+Every agent pane in the card's workspace counts: the work agent, the planner, the agent reviewers, the factory reviewers and approver, and the pull request writer. herdboard reads the tokens when an agent pane in a started card's workspace changes state (the plugin's `pane.agent_status_changed` event), and again before it closes one of those panes or the workspace, because Herdr keeps tokens in memory only. Mockups and pull request reviews from the PRs board do not count.
+
+The cost lives in `cost.json` in the card folder (see [Board files](files.md)). For each pair of pane and agent session it keeps the highest amount seen, and the total is the sum of the pairs. Limits:
+
+- A Claude session that resumes in the same pane, with the same session ID, can start its counter at $0 again. The recorded amount then stays at the highest value, so it can count less than the agent spent.
+- Cost that an agent spends after its last state change, in a pane that you close yourself, is lost.
+- An automation planner counts only when its workspace closes.
 
 ## Agent states
 

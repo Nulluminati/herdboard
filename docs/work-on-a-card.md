@@ -169,7 +169,7 @@ Each card agent and each planner gets a small read-only pane on top, labeled `de
 
 ```text
 tr88 │ Some kind of details pane in workspaces  In progress      feature
-claude opus (high) · tr88-details-pane → main · PR #12 open
+claude opus (high) · tr88-details-pane → main · PR #12 open · $4.21
 ☑ 2/5  mockup-details-pane.png  plan.md
 ── log ─────────────────────────────────────────────────────────────────
 10-29 14:02  herdboard  Plan saved: …/attachments/tr88/plan.md
@@ -177,7 +177,7 @@ claude opus (high) · tr88-details-pane → main · PR #12 open
 ```
 
 - The first line has the card ID, the title without tags, the column (a Linear card's state) and the type.
-- The second line has the agent, its model and thinking level, the branch and its base, and the pull request. A card without a repository shows `no repository`. A card without a start record, such as one that only has a planner, shows `no start record`.
+- The second line has the agent, its model and thinking level, the branch and its base, the pull request and the [agent cost](board.md#card-cost). A card without a repository shows `no repository`. A card without a start record, such as one that only has a planner, shows `no start record`, and its cost when one is recorded.
 - The third line has the checklist count and the attachment names. Without both, the line is left out.
 - The newest log entries fill the rest of the pane, newest at the bottom.
 
