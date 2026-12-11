@@ -98,7 +98,7 @@ The agent that an `automation` hook starts runs in its own Herdr pane, not under
 - `~/.local/state/herdboard/hooks/<hid>.log` has the output of a `run` hook's command, run after run, each with a header line.
 - `~/.local/state/herdboard/hooks.json` has each hook's last run, which the Hooks tab and `hook list` show.
 
-The definitions live in `<todos_dir>/.herdboard/hooks.toml`, next to `automations.toml`. Edit them with `herdboard hook` or the tab. `herdboard doctor` reports a file that is not valid (`hooks_invalid`), an ID used twice (`hook_duplicate_id`), an unknown event (`hook_event_invalid`), a missing board (`hook_board_missing`) or automation (`hook_automation_missing`), and a `run` hook without a command (`hook_command_missing`).
+The definitions live in `<todos_dir>/.herdboard/hooks.toml`, next to `automations.toml`. Edit them with `herdboard hook` or the tab. `herdboard doctor` reports a file that is not valid (`hooks_invalid`), an ID used twice (`hook_duplicate_id`), an unknown event (`hook_event_invalid`), a missing board (`hook_board_missing`) or automation (`hook_automation_missing`), and a `run` hook without a command (`hook_command_missing`). A hook whose ID is used twice, or is not `h` and three letters or digits, never fires. `hook test` refuses it with the code `hook_id_invalid`.
 
 ## The Hooks tab
 
