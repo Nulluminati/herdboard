@@ -76,6 +76,8 @@ To make pull requests the default for one repository, add `merge = "pr"` to its 
 
 `doctor` warns about `complete_markers`, `archive_titles` and `vault_root`. They were settings of the old Markdown boards, and herdboard ignores them. Remove them from the file.
 
+To change what herdboard tells its agents, put prompt files in `prompts/` next to the config file, or in a board folder. See [Prompts](prompts.md).
+
 ## The configuration dialog
 
 Press `c` to open configuration. It has two tabs. Switch tabs with a click, or focus the tab row with shift+tab and press left or right.

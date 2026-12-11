@@ -393,6 +393,10 @@ def run_round(store, ref, record, card, number: int, config_file: Path | None = 
     files = attachments.listing(store.config, ref)
     history = history_text(folder, number - 1)
     prompts = _prompts(store, config_file, card, record)
+    # Read every lens prompt first: a prompt file that cannot be read stops the round before a reviewer starts.
+    for lens in lenses:
+        prompts.section(f"lens/{lens}")
+    prompts.extra("review")
     reviewers, split_from, direction = [], record["pane_id"], "right"
     for lens in lenses:
         if (factory_state(ref) or {}).get("status") == "stopped":

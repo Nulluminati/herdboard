@@ -13,6 +13,7 @@
           attachments/              # the attachments, such as plan.md
       archive/
         t2a6/                       # an archived card, with the same files
+      prompts/                      # the board's prompt overrides (see prompts.md)
   .herdboard/automations.toml       # the automations
   .herdboard/automations/<aid>/     # an automation's log.md and attachments/
   .herdboard/linear/<ENG-123>/      # a Linear card's log.md and attachments/

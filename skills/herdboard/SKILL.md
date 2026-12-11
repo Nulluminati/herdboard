@@ -230,6 +230,18 @@ herdboard --json hook test h3k2 t5hs          # fire the hook once for a card
 
 `herdboard plan` opens you in a tab in the card's worktree; herdboard creates the worktree when the card has none. Your first message names the card and a brief file. Read the brief, then plan the work with the user: find the facts in the code yourself, ask the user about the open decisions in small numbered rounds with a recommendation, and write the plan to the `plan.md` path that the brief gives. For a card with a repository, add acceptance criteria and the `herdboard-verification` contract under Testing, as the brief shows: a factory run does not start without it. You may change code and run commands in the worktree to test ideas. Revert every change you made before you end, and do not commit. Do not change the card text. herdboard logs each save of the plan.
 
+## Change what agents are told
+
+The user can change herdboard's agent prompts with files in a board's `prompts/` folder or in `~/.config/herdboard/prompts/`. Change them only when the user asks.
+
+```bash
+herdboard --json prompts list                 # every prompt name, and the layer that applies
+herdboard --json prompts show lens/security   # the text that a prompt takes
+herdboard --json prompts edit review/extra    # create the board's file; the result gives its path
+```
+
+Without `--board NAME` or `--global`, the commands use the board of the current repository. Write the file at the path that `edit` gives. A section file replaces the default text; an `extra.md` file adds directions. Never put prompt files in a repository: herdboard does not read them there.
+
 ## Errors
 
 Errors are JSON on stdout: `{"error": {"code": "...", "message": "..."}}`. Exit code 1 is a user error, 2 a conflict, 3 a Linear error.
@@ -251,6 +263,8 @@ Errors are JSON on stdout: `{"error": {"code": "...", "message": "..."}}`. Exit 
 | `codex_missing` | `mockup` needs the `codex` CLI, logged in with a ChatGPT account. Tell the user. |
 | `no_image`, `timeout` | Codex made no mockup image, or made none in 10 minutes. Tell the user the message. |
 | `unknown_type` | The type is not in the `types` setting. The message lists the types. Use one of them, or ask the user. |
+| `prompt_unknown` | No prompt has that name. Run `prompts list` for the names. |
+| `prompt_invalid` | A prompt file cannot be read or is not UTF-8. Tell the user the path in the message. |
 | `usage` | The arguments are wrong. Use only the forms in this skill, or read `herdboard <command> --help`. Do not guess options. |
 | `io` | herdboard could not read or write a file or folder. Tell the user the message. |
 | `old_format` | The todos folder still has the old Markdown boards (`inbox.md`, `projects/*.md`). Tell the user to run `herdboard convert-store`. Do not run it yourself. |

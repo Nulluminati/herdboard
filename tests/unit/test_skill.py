@@ -185,6 +185,7 @@ class SkillTests(unittest.TestCase):
         known |= {"update_check_failed", "update_unsupported", "update_failed"}
         known |= {ArchivedError.code, CardActiveError.code, cli.LinearArchiveError.code, "has_sub_cards"}
         known.add(UnknownTypeError.code)
+        known |= {"prompt_unknown", "prompt_invalid"}
         known |= {
             "remote_unknown",
             "branch_exists",

@@ -42,7 +42,8 @@
 | `herdboard search <term>` | List the open Linear issues of your teams that match, or one issue by identifier |
 | `herdboard init` | Create the board for the current repository |
 | `herdboard migrate <TODO.md> [--board] [--yes]` | Convert a free-form `TODO.md` into cards |
-| `herdboard doctor [--fix] [--offline]` | Check the boards, the config, Linear, the automations, the hooks and the state files |
+| `herdboard doctor [--fix] [--offline]` | Check the boards, the config, Linear, the automations, the hooks, the prompt files and the state files |
+| `herdboard prompts list\|show\|edit [NAME] [--board NAME \| --global]` | List, show or edit the [prompt overrides](prompts.md) of a board or of every board |
 | `herdboard update` | Install the latest herdboard release, for the Herdr plugin and the `herdboard` command, when either is older. Only a GitHub install of the plugin updates. With a linked clone, it updates only the command; run `git pull` in the clone for the plugin |
 | `herdboard convert-store [--dry-run]` | Convert the old Markdown boards to board folders, once. See [Convert old boards](files.md#convert-old-boards) |
 | `herdboard automation list` | List the automations, with the next due time and the last run |
@@ -104,6 +105,7 @@ herdboard shows the result and asks before it writes. The original file does not
 - Old Markdown boards that `convert-store` did not convert yet, and config keys that herdboard no longer reads
 - The config file, and Linear links, labels, pinned issues and the API key
 - Sub-cards whose parent is missing
+- Prompt files that herdboard does not read, that are empty, unreadable, or that lose their form in a one-line prompt (see [Prompts](prompts.md#doctor))
 - Automations whose runs fail: a bad schedule, a missing board, a board without a repository, or a factory automation without a valid `herdboard-verification` block
 - Unfinished `promote` records, old start records and old checkout paths
 - Whether `herdr` and `gh` are on the path

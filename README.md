@@ -97,6 +97,7 @@ Press `?` on the board for every key.
 | [Linear](docs/linear.md) | The API key, linked projects, pinned issues, states and `promote` |
 | [Commands](docs/commands.md) | Every `herdboard` command, `migrate` and `doctor` |
 | [Configuration](docs/configuration.md) | `config.toml`, the configuration dialog, thinking levels and icons |
+| [Prompts](docs/prompts.md) | Change what herdboard tells its agents, per board or for all boards |
 | [Board files](docs/files.md) | The file format, the state folder and how herdboard writes |
 | [Releasing](docs/releasing.md) | How a maintainer cuts a release: the skill, `bin/release.py` and the Release workflow |
 

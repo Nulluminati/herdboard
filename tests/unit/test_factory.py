@@ -465,6 +465,18 @@ class StartFactoryTests(FactoryTestCase):
 
 
 class RoundTests(FactoryTestCase):
+    def test_an_unreadable_lens_prompt_starts_no_reviewer(self):
+        self.write_plan(verified_plan(lenses="security, code"))
+        self.start_factory()
+        self.commit(self.worktree, "a.txt", "a\n", "feat: a")
+        board = self.store.show(self.card.ref).path / "prompts" / "lens"
+        board.mkdir(parents=True)
+        (board / "code.md").write_bytes(b"\xff\xfe")
+        with self.assertRaises(HerdboardError) as caught:
+            factory.run_round(self.store, self.card.ref, self.record(), self.card, 1)
+        self.assertEqual(caught.exception.code, "prompt_invalid")
+        self.assertEqual(self.lens_starts(), [])
+
     def test_one_reviewer_per_plan_lens_with_its_kind_name_and_split(self):
         self.write_plan(verified_plan(lenses="security, code"))
         self.start_factory()
