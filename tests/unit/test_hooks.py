@@ -15,6 +15,17 @@ from herdboard.model import HerdboardError, NotFoundError
 from herdboard.store import Store
 
 
+def write_definitions(config, ids):
+    """A hooks file written by hand: one run hook on card.merged for each ID, duplicates and bad IDs too."""
+    path = hooks.definitions_path(config)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tables = [
+        f'[[hook]]\nid = "{hook_id}"\nname = "Hook {number}"\nevent = "card.merged"\naction = "run"\ncommand = "true"\n'
+        for number, hook_id in enumerate(ids)
+    ]
+    path.write_text("\n".join(tables), encoding="utf-8")
+
+
 class HookTestCase(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -230,11 +241,23 @@ class FireTests(HookTestCase):
 
         with patch.object(hooks, "start_runner", broken):
             self.assertEqual(hooks.fire(self.store, "card.merged", card.ref), [])
-        self.assertEqual(self.log(card.ref)[-1], f"Hook dispatch failed: hook {added.id}: no such program")
+        self.assertEqual(
+            self.log(card.ref)[-1],
+            f"Hook dispatch failed: hook {added.id}: cannot start the hook runner: no such program",
+        )
 
     def test_an_unknown_card_does_not_raise(self):
         self.add()
         self.assertEqual(hooks.fire(self.store, "card.merged", "t999"), [])
+
+    def test_hooks_with_a_duplicate_or_unsafe_id_never_fire(self):
+        card = self.card()
+        good = self.add()
+        write_definitions(
+            self.config,
+            [good.id, "h111", "h111", "../../escape"],
+        )
+        self.assertEqual(hooks.fire(self.store, "card.merged", card.ref), [good.id])
 
 
 class TestCommandTests(HookTestCase):
@@ -247,6 +270,27 @@ class TestCommandTests(HookTestCase):
         _, event = self.started[0]
         self.assertIs(event["test"], True)
         self.assertEqual((event["event"], event["card"], event["column"]), ("card.moved", card.ref, card.column))
+
+    def test_test_of_a_duplicate_id_raises(self):
+        card = self.card()
+        write_definitions(self.config, ["h111", "h111"])
+        with self.assertRaises(hooks.HookError) as raised:
+            hooks.test(self.store, "h111", card.ref)
+        self.assertEqual(raised.exception.code, "hook_id_invalid")
+        self.assertEqual(self.started, [])
+
+    def test_a_runner_that_cannot_start_is_a_hook_error(self):
+        card = self.card()
+        added = self.add()
+
+        def broken(argv, cwd):
+            raise OSError("no such program")
+
+        with patch.object(hooks, "start_runner", broken):
+            with self.assertRaises(hooks.HookError) as raised:
+                hooks.test(self.store, added.id, card.ref)
+        self.assertIn("no such program", str(raised.exception))
+        self.assertEqual(list((self.root / "state" / "herdboard" / "hooks" / "events").iterdir()), [])
 
     def test_test_of_an_unknown_card_raises(self):
         added = self.add()
@@ -350,6 +394,22 @@ class RunnerTests(HookTestCase):
             self.execute(hook)
         self.assertEqual(self.log(self.card_ref)[-1], f"Hook {hook.id} failed: spawn_failed: disk full")
         self.assertIs(hooks.read_state()[hook.id]["last_ok"], False)
+
+    def test_an_unsafe_id_never_runs_or_writes_outside_the_hooks_folder(self):
+        write_definitions(self.config, ["../../escape"])
+        unsafe = hooks.Hook("../../escape", "Escape", "card.merged", "run", command="echo ran")
+        result = self.execute(unsafe)
+        self.assertFalse(result["ok"])
+        self.assertIn("is not", result["result"])
+        self.assertFalse((self.root / "state" / "escape.log").exists())
+        with self.assertRaises(hooks.HookError):
+            hooks.output_path("../../escape")
+
+    def test_a_duplicate_id_runs_neither_definition(self):
+        write_definitions(self.config, ["h111", "h111"])
+        result = self.execute(hooks.Hook("h111", "Push main", "card.merged", "run", command="true"))
+        self.assertFalse(result["ok"])
+        self.assertIn("used twice", result["result"])
 
     def test_a_removed_hook_is_a_failure(self):
         hook = self.add()

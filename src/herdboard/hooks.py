@@ -164,6 +164,30 @@ def get(config: Config, hook_id: str) -> Hook:
     raise NotFoundError(f"No hook {hook_id}")
 
 
+def _id_problem(items: list[Hook], hook_id: str) -> str | None:
+    """Why a hook with this ID must not run: an ID that is not `h` and 3 letters or digits can name a file
+    outside the hooks folder, and an ID used twice does not say which definition runs."""
+    if not HOOK_ID.match(hook_id):
+        return f"hook ID {hook_id!r} is not `h` and 3 letters or digits. Run `herdboard doctor`."
+    if sum(item.id == hook_id for item in items) > 1:
+        return f"hook ID {hook_id} is used twice. Run `herdboard doctor`."
+    return None
+
+
+def usable(items: list[Hook]) -> list[Hook]:
+    """The hooks that can run: a hook with a bad or duplicate ID never fires."""
+    return [item for item in items if _id_problem(items, item.id) is None]
+
+
+def runnable(config: Config, hook_id: str) -> Hook:
+    """The hook to run or test. Raises for an unknown hook, and for a bad or duplicate ID."""
+    items = load(config)
+    problem = _id_problem(items, hook_id)
+    if problem is not None and any(item.id == hook_id for item in items):
+        raise HookError(problem, "hook_id_invalid")
+    return get(config, hook_id)
+
+
 def _new_id(taken: set[str]) -> str:
     while True:
         candidate = "h" + "".join(secrets.choice(ID_ALPHABET) for _ in range(3))
@@ -367,6 +391,8 @@ def listing(store) -> list[dict]:
 
 def output_path(hook_id: str) -> Path:
     """The file that a run hook's command writes its output to, run after run."""
+    if not HOOK_ID.match(hook_id):
+        raise HookError(f"hook ID {hook_id!r} is not `h` and 3 letters or digits", "hook_id_invalid")
     return state_dir() / "hooks" / f"{hook_id}.log"
 
 
@@ -481,6 +507,9 @@ def _dispatch(store, item: Hook, event: dict) -> None:
     argv = shlex.split(herdboard_command(_config_file(store))) + ["hook", "exec", item.id, "--event-file", str(path)]
     try:
         start_runner(argv, Path.home())
+    except OSError as error:
+        path.unlink(missing_ok=True)
+        raise HookError(f"cannot start the hook runner: {error}", "io") from error
     except BaseException:
         path.unlink(missing_ok=True)
         raise
@@ -501,7 +530,7 @@ def fire(store, event_name: str, ref: str, **data) -> list[str]:
         return []
     started = []
     try:
-        items = load(store.config)
+        items = usable(load(store.config))
         if not any(item.enabled and item.event == event_name for item in items):
             return []
         event = event_for(store, event_name, ref, data)
@@ -520,7 +549,7 @@ def fire(store, event_name: str, ref: str, **data) -> list[str]:
 def test(store, hook_id: str, ref: str) -> dict:
     """Fire one hook once for a card, with an event marked `"test": true`. It ignores whether the hook is on,
     and its board and column filters. Raises for an unknown hook or card, and for a failed dispatch."""
-    item = get(store.config, hook_id)
+    item = runnable(store.config, hook_id)
     data = {"test": True}
     if not LINEAR_REF.match(ref):
         card = store.show(ref, archived=True)
@@ -655,7 +684,7 @@ def execute(store, hook_id: str, event_file: Path, config_file: Path | None = No
         raise HookError(f"{event_file}: the hook event names no card", "io")
     ref = event["card"]
     try:
-        item = get(store.config, hook_id)
+        item = runnable(store.config, hook_id)
         if item.action == "run":
             result, ok = _run_command(item, event)
         elif item.action == "notify":

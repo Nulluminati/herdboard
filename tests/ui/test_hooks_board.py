@@ -151,6 +151,25 @@ class ListTests(HooksBoardTestCase):
             await pilot.pause()
             self.assertIn(command, screen.app.screen.text())
 
+    async def test_duplicate_and_unsafe_ids_show_and_open(self):
+        path = hooks.definitions_path(self.store.config)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            "".join(
+                f'[[hook]]\nid = "{hook_id}"\nname = "Hook"\nevent = "card.merged"\naction = "run"\ncommand = "true"\n'
+                for hook_id in ("h111", "h111", "../x")
+            ),
+            encoding="utf-8",
+        )
+        app = self.app()
+        async with app.run_test(size=(160, 30)) as pilot:
+            screen = await self.open_tab(app, pilot)
+            self.assertEqual([row[1] for row in screen.rows()], ["h111", "h111", "../x"])
+            await pilot.press("down", "down")
+            await pilot.press("enter")
+            await self.settle(app, pilot)
+            self.assertIn("is not `h` and 3 letters or digits", app.screen.text())
+
     async def test_an_empty_list_says_how_to_add_one(self):
         app = self.app()
         async with app.run_test(size=(160, 30)) as pilot:

@@ -5356,9 +5356,13 @@ class HookDetailScreen(ModalBase):
             ("Action", hooks.action_text(entry, self.titles)),
         ]
         if entry["action"] == "run":
+            try:
+                output = str(hooks.output_path(entry["id"]))
+            except hooks.HookError as error:
+                output = f"none: {error}"
             facts += [
                 ("Timeout", f"{entry['timeout']} s"),
-                ("Output", str(hooks.output_path(entry["id"]))),
+                ("Output", output),
             ]
         facts += [
             ("Last run", " ".join(filter(None, (_short_time(entry["last_run"]), entry["last_card"]))) or "-"),
@@ -5504,7 +5508,8 @@ class HooksScreen(Screen):
         table = self.query_one("#hook-list", DataTable)
         table.clear()
         for entry in shown:
-            table.add_row(*self._row(entry), key=entry["id"])
+            # No row key: a hand-edited file can use an ID twice, and the tab still shows both.
+            table.add_row(*self._row(entry))
         ids = [entry["id"] for entry in shown]
         if selected and selected["id"] in ids:
             table.move_cursor(row=ids.index(selected["id"]))
