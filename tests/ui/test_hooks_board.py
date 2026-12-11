@@ -135,6 +135,22 @@ class ListTests(HooksBoardTestCase):
             cells = screen._row(screen.entries[0])
             self.assertIn("green", str(cells[6].spans[-1].style))
 
+    async def test_a_long_command_leaves_room_for_the_last_run(self):
+        command = "echo " + "x" * 200 + " >> /tmp/hook.txt"
+        item = self.add(command=command)
+        hooks._record(item.id, card="t5hs", result="exit 0", ok=True)
+        app = self.app()
+        async with app.run_test(size=(160, 30)) as pilot:
+            screen = await self.open_tab(app, pilot)
+            table = screen.query_one("#hook-list", DataTable)
+            action = screen.rows()[0][5]
+            self.assertTrue(action.startswith("run: echo xxx"))
+            self.assertTrue(action.endswith("…"))
+            self.assertLessEqual(sum(column.get_render_width(table) for column in table.columns.values()), 160)
+            await pilot.press("enter")
+            await pilot.pause()
+            self.assertIn(command, screen.app.screen.text())
+
     async def test_an_empty_list_says_how_to_add_one(self):
         app = self.app()
         async with app.run_test(size=(160, 30)) as pilot:

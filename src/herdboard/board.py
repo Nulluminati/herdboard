@@ -116,6 +116,8 @@ AUTOMATION_SECONDS = 30.0
 HOOKS_SCREEN = "hooks"
 # How often the Hooks tab reads the last runs again, for runs that ended in the background.
 HOOK_SECONDS = 30.0
+# The widest Action cell in the Hooks tab, so a long command leaves room for the last run. The details show it all.
+HOOK_ACTION_WIDTH = 48
 # How often the pull request list reads GitHub again, the same as the PR state check of the board.
 PR_SECONDS = 60.0
 # Each pull request state: its Nerd Font icon, its plain icon, and its style. The prefix names where
@@ -5314,6 +5316,15 @@ class HookFormScreen(ModalBase):
         self.dismiss(True)
 
 
+def _shortened(value: str, width: int, style: str = "") -> Text:
+    """The value on one line, cut to `width` cells with an ellipsis when it is longer."""
+    text = Text(" ".join(value.split()), style=style)
+    if text.cell_len > width:
+        text.truncate(width - 1)
+        text.append("…", style=style)
+    return text
+
+
 def _hook_last_run(entry: dict) -> Text:
     """The last run: its time, card and result. A failure is red, a command that exited 0 green."""
     if not entry["last_run"]:
@@ -5467,7 +5478,7 @@ class HooksScreen(Screen):
             Text(entry["name"], style=style),
             Text(hooks.event_text(entry), style=style),
             Text(entry["board"] or "all boards", style=style),
-            Text(hooks.action_text(entry, self.titles), style=style),
+            _shortened(hooks.action_text(entry, self.titles), HOOK_ACTION_WIDTH, style),
             _hook_last_run(entry),
         ]
 
