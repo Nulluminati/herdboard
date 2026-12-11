@@ -816,3 +816,49 @@ if __name__ == "__main__":
     import unittest
 
     unittest.main()
+
+
+class HookEventTest(StoreTestCase):
+    """A move into another column fires `card.moved`; see test_hooks for the hooks themselves."""
+
+    def setUp(self):
+        super().setUp()
+        self.put("inbox")
+        from herdboard import hooks
+
+        self.fire = self.enterContext(mock.patch.object(hooks, "fire", return_value=[]))
+
+    def test_hook_move_to_another_column_fires_card_moved(self):
+        card = self.store.move("t001", "Doing")
+        self.fire.assert_called_once_with(self.store, "card.moved", "t001", column="Doing", **{"from": "Todo"})
+        self.assertEqual(card.column, "Doing")
+
+    def test_hook_move_in_the_same_column_fires_nothing(self):
+        self.store.move("t001", "Todo", "top")
+        self.fire.assert_not_called()
+
+    def test_hook_done_fires_card_moved_to_the_done_column(self):
+        self.store.done("t001")
+        self.fire.assert_called_once_with(self.store, "card.moved", "t001", column="Done", **{"from": "Todo"})
+
+    def test_hook_done_of_a_done_card_fires_nothing(self):
+        self.store.done("t004")
+        self.fire.assert_not_called()
+
+
+class HookDispatchFailureTest(StoreTestCase):
+    def test_hook_a_runner_that_cannot_start_does_not_fail_the_move(self):
+        from herdboard import activity, hooks
+
+        self.put("inbox")
+        state = mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.todos.parent / "state")})
+        self.enterContext(state)
+        hooks.add(self.store, name="Notify", event="card.moved", action="notify")
+
+        def broken(argv, cwd):
+            raise OSError("no such program")
+
+        with mock.patch.object(hooks, "start_runner", broken):
+            card = self.store.move("t001", "Doing")
+        self.assertEqual(card.column, "Doing")
+        self.assertTrue(activity.read(self.config, "t001")[-1]["message"].startswith("Hook dispatch failed: "))

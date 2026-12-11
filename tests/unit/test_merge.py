@@ -1360,3 +1360,117 @@ class NoRepositoryFinishTests(MergeTestCase):
         self.assertEqual(raised.exception.code, "io")
         self.assertTrue(self.folder.is_dir())
         self.assertIn(self.card.ref, self.records())
+
+
+class HookLocalMergeTests(MergeTestCase):
+    """A merge and a finish fire their hooks; see test_hooks for the hooks themselves."""
+
+    def setUp(self):
+        super().setUp()
+        from herdboard import hooks
+
+        self.fire = self.enterContext(patch.object(hooks, "fire", return_value=[]))
+
+    def events(self, name):
+        return [call for call in self.fire.call_args_list if call.args[1] == name]
+
+    def test_hook_a_local_merge_fires_card_merged_and_card_finished(self):
+        self.started()
+        head = self.commit(self.worktree, "a.txt", "a\n", "feat: a")
+        self.merger.merge(self.card.ref)
+        main = self.main_branch()
+        [merged] = self.events("card.merged")
+        self.assertEqual(merged.args, (self.store, "card.merged", self.card.ref))
+        self.assertEqual(
+            merged.kwargs,
+            {
+                "checkout": str(self.repo),
+                "worktree": str(self.worktree),
+                "branch": self.branch,
+                "base": main,
+                "head": head,
+            },
+        )
+        [finished] = self.events("card.finished")
+        self.assertEqual(finished.args, (self.store, "card.finished", self.card.ref))
+        self.assertEqual(finished.kwargs["checkout"], str(self.repo))
+        self.assertEqual(finished.kwargs["branch"], self.branch)
+        self.assertEqual(finished.kwargs["base"], main)
+
+    def test_hook_a_conflict_fires_no_merge(self):
+        self.started()
+        self.commit(self.worktree, "a.txt", "worktree\n", "feat: a")
+        self.commit(self.repo, "a.txt", "main\n", "feat: a on main")
+        with self.assertRaises(merge.MergeError):
+            self.merger.merge(self.card.ref)
+        self.assertEqual(self.events("card.merged"), [])
+
+    def test_hook_a_finish_that_fails_fires_nothing(self):
+        self.started()
+        self.commit(self.worktree, "a.txt", "a\n", "feat: a")
+        with self.assertRaises(merge.MergeError):
+            self.merger.finish(self.card.ref)
+        self.assertEqual(self.events("card.finished"), [])
+
+
+class HookDispatchFailureTests(MergeTestCase):
+    def test_hook_a_broken_hooks_file_does_not_fail_the_merge(self):
+        from herdboard import hooks
+
+        path = hooks.definitions_path(self.config)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("[[hook]\n", encoding="utf-8")
+        self.started()
+        self.commit(self.worktree, "a.txt", "a\n", "feat: a")
+        result = self.merger.merge(self.card.ref)
+        self.assertTrue(result["worktree_removed"])
+        self.assertEqual(self.store.show(self.card.ref).column, "Done")
+        self.assertTrue(any(line.startswith("Hook dispatch failed: ") for line in self.log()))
+
+
+class HookPullRequestTests(PullRequestTestCase):
+    def setUp(self):
+        super().setUp()
+        from herdboard import hooks
+
+        self.started()
+        self.commit(self.worktree, "a.txt", "a\n", "feat: a")
+        self.gh.existing = [self.gh.url]
+        self.merger.merge(self.card.ref, mode="pr")
+        self.fire = self.enterContext(patch.object(hooks, "fire", return_value=[]))
+
+    def age_check(self, seconds):
+        path = start.state_dir() / "starts.json"
+        records = json.loads(path.read_text())
+        for record in records.values():
+            record["pr_checked"] -= seconds
+        path.write_text(json.dumps(records))
+
+    def test_hook_a_pull_request_that_merged_fires_card_merged_once(self):
+        self.gh.state = "MERGED"
+        self.age_check(61)
+        merge.refresh_pr_states(store=self.store)
+        self.fire.assert_called_once_with(
+            self.store,
+            "card.merged",
+            self.card.ref,
+            pr_url=self.gh.url,
+            checkout=str(self.repo),
+            worktree=str(self.worktree),
+            branch=self.branch,
+            base=self.main_branch(),
+        )
+        self.age_check(61)
+        merge.refresh_pr_states(store=self.store)
+        self.assertEqual(self.fire.call_count, 1)
+
+    def test_hook_an_open_pull_request_fires_nothing(self):
+        self.age_check(61)
+        merge.refresh_pr_states(store=self.store)
+        self.fire.assert_not_called()
+
+    def test_hook_finish_of_a_merged_pull_request_fires_card_finished(self):
+        self.gh.state = "MERGED"
+        self.merger.finish(self.card.ref)
+        [call] = [call for call in self.fire.call_args_list if call.args[1] == "card.finished"]
+        self.assertEqual(call.kwargs["pr_url"], self.gh.url)

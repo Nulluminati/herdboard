@@ -18,7 +18,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import activity, mockup, pr_write, restore
+from . import activity, hooks, mockup, pr_write, restore
 from .config import thinking_levels
 from .factory import factory_running
 from .linear_cards import LINEAR_REF, issue_card
@@ -381,7 +381,8 @@ def refresh_pr_states(now: float | None = None, store=None, config_file: Path | 
     """Read the state and feedback of each open pull request whose last read is a minute old. Best effort.
 
     New feedback (review comments, failed CI) is logged on the card in `store`, shown in a
-    Herdr notification, and sent to the card's live work agent; see `_tell_feedback`.
+    Herdr notification, and sent to the card's live work agent; see `_tell_feedback`. A pull request
+    that merged fires the `card.merged` hooks of the card in `store`.
     """
     now = time.time() if now is None else now
     path = state_dir() / "starts.json"
@@ -410,6 +411,7 @@ def refresh_pr_states(now: float | None = None, store=None, config_file: Path | 
     if not states:
         return
     notices = {}
+    merged = []
     try:
         with _lock(wait=2):
             records = _read(path)
@@ -436,6 +438,8 @@ def refresh_pr_states(now: float | None = None, store=None, config_file: Path | 
                 if feedback is None:
                     # A failed read keeps what the board knew.
                     continue
+                if feedback["state"] == "merged" and record.get("pr_state") != "merged":
+                    merged.append(dict(record, ref=record.get("ref") or key))
                 record["pr_state"] = feedback["state"]
                 if feedback["head"] != record.get("pr_head"):
                     record["pr_told"] = None
@@ -456,6 +460,19 @@ def refresh_pr_states(now: float | None = None, store=None, config_file: Path | 
             _write(path, records)
     except HerdboardError:
         return
+    if store is not None:
+        # After the lock: a hook never holds up the start records.
+        for record in merged:
+            hooks.fire(
+                store,
+                "card.merged",
+                record["ref"],
+                pr_url=record["pr_url"],
+                checkout=record.get("checkout"),
+                worktree=record.get("worktree_path"),
+                branch=record.get("branch"),
+                base=record.get("base"),
+            )
     for key, (url, record, notice) in notices.items():
         ref = record.get("ref") or key
         changes = _tell_feedback(store, ref, record, notice, config_file)
@@ -699,6 +716,16 @@ class Merger:
             if result.returncode:
                 raise MergeError(f"Cannot fast-forward {base} to {branch}: {result.stderr.strip()}", "merge_failed")
         activity.append(self.store, ref, f"Merged into {base} at {head[:7]}.", "herdboard")
+        hooks.fire(
+            self.store,
+            "card.merged",
+            ref,
+            checkout=str(checkout),
+            worktree=str(worktree),
+            branch=branch,
+            base=base,
+            head=head,
+        )
         return head
 
     def finish(self, ref, force=False):
@@ -752,6 +779,7 @@ class Merger:
             records = _read(state_dir() / "starts.json")
             records.pop(key, None)
             _write(state_dir() / "starts.json", records)
+        hooks.fire(self.store, "card.finished", ref, checkout=str(checkout), branch=branch, base=base, pr_url=pr_url)
         return {"worktree_removed": present, "branch_deleted": deleted}
 
     def _finish_repoless(self, card, ref, key, record):
@@ -782,6 +810,7 @@ class Merger:
             records = _read(state_dir() / "starts.json")
             records.pop(key, None)
             _write(state_dir() / "starts.json", records)
+        hooks.fire(self.store, "card.finished", ref, mode=record.get("mode") or REPOLESS)
         return {"worktree_removed": True, "branch_deleted": False, "mode": record.get("mode") or REPOLESS}
 
     def _remove_worktree(self, record, worktree):

@@ -22,7 +22,7 @@ import traceback
 from dataclasses import replace
 from pathlib import Path
 
-from . import activity, attachments, findings, verification
+from . import activity, attachments, findings, hooks, verification
 from . import start as start_module
 from .agent_review import (
     REVIEW_COMMAND_RULES,
@@ -265,6 +265,8 @@ def stop(store, ref) -> dict:
     update(ref, Path(state["folder"]), status="stopped")
     _close(state.get("panes") or [])
     activity.append(store, ref, "Factory stopped by the user.", "herdboard")
+    # The worker then ends without `_end`, so the run's end fires here.
+    _fire_done(store, ref, status="stopped")
     return {
         "ref": ref,
         "status": "stopped",
@@ -939,7 +941,37 @@ def _move_to_review(store, ref, writer) -> None:
         activity.append(store, ref, f"Factory: the card did not move to Review: {error}", "herdboard")
 
 
-def _end(store, ref, folder: Path, status: str, message: str, title: str, writer=None) -> int:
+def _fire_done(store, ref, *, verdict: str | None = None, status: str | None = None) -> None:
+    """Fire the `factory.done` hooks of the run's end: its verdict, or its status (stopped, failed)."""
+    found = find_record(ref)
+    record = found[1] if found else {}
+    hooks.fire(
+        store,
+        "factory.done",
+        ref,
+        verdict=verdict,
+        status=status,
+        checkout=record.get("checkout"),
+        worktree=record.get("worktree_path"),
+        branch=record.get("branch"),
+        base=record.get("base"),
+    )
+
+
+def _end(
+    store,
+    ref,
+    folder: Path,
+    status: str,
+    message: str,
+    title: str,
+    writer=None,
+    *,
+    verdict: str | None = None,
+    failed: bool = False,
+) -> int:
+    """End the run with `status` (done or stopped), log and notify it, and fire `factory.done` once.
+    `verdict` is the approver's verdict of a done run; `failed` marks a stop by an error."""
     state = factory_state(ref)
     if state and Path(state["folder"]) == folder:
         _close(state.get("panes") or [])
@@ -959,6 +991,10 @@ def _end(store, ref, folder: Path, status: str, message: str, title: str, writer
     except HerdboardError as error:
         print(f"herdboard: cannot log: {error}", file=sys.stderr)
     _notify(title, message)
+    if status == "done":
+        _fire_done(store, ref, verdict=verdict)
+    else:
+        _fire_done(store, ref, status="failed" if failed else "stopped")
     return 0 if status == "done" else 1
 
 
@@ -1014,6 +1050,7 @@ def wait(store, ref, folder: Path, writer=None, config_file: Path | None = None)
                     activity.append(store, ref, reason, "herdboard")
                 except HerdboardError:
                     pass
+                _fire_done(store, ref, status="stopped")
                 return 1
             return _end(store, ref, folder, "stopped", reason, f"Factory of {ref} stopped")
         _note_plan_change(store, ref, folder, record["factory"])
@@ -1030,7 +1067,9 @@ def wait(store, ref, folder: Path, writer=None, config_file: Path | None = None)
                 prompt_restarted_builder(ref, folder, record, config_file)
             except (HerdboardError, OSError, subprocess.TimeoutExpired) as error:
                 print(f"herdboard: {error}", file=sys.stderr)
-                return _end(store, ref, folder, "stopped", f"Factory stopped: {error}", f"Factory of {ref} failed")
+                return _end(
+                    store, ref, folder, "stopped", f"Factory stopped: {error}", f"Factory of {ref} failed", failed=True
+                )
             waited_since = time.monotonic()
             continue
         if not record["factory"].get("ready") or builder not in ("idle", "done"):
@@ -1051,7 +1090,9 @@ def wait(store, ref, folder: Path, writer=None, config_file: Path | None = None)
             code = _step(store, ref, folder, record, card, config_file, writer)
         except (HerdboardError, OSError, subprocess.TimeoutExpired) as error:
             print(f"herdboard: {error}", file=sys.stderr)
-            return _end(store, ref, folder, "stopped", f"Factory stopped: {error}", f"Factory of {ref} failed")
+            return _end(
+                store, ref, folder, "stopped", f"Factory stopped: {error}", f"Factory of {ref} failed", failed=True
+            )
         except Exception as error:
             # A bug must not leave the run active with its reviewers open: the traceback goes to worker.log.
             traceback.print_exc()
@@ -1062,6 +1103,7 @@ def wait(store, ref, folder: Path, writer=None, config_file: Path | None = None)
                 "stopped",
                 f"Factory stopped: an unexpected error: {type(error).__name__}: {error}",
                 f"Factory of {ref} failed",
+                failed=True,
             )
         if code is not None:
             return code
@@ -1171,7 +1213,13 @@ def _approve(store, ref, folder: Path, record, card, writer) -> int:
         return _stopped(store, ref, folder, result)
     if "error" in result:
         return _end(
-            store, ref, folder, "stopped", f"Factory approver failed: {result['error']}", f"Factory of {ref} failed"
+            store,
+            ref,
+            folder,
+            "stopped",
+            f"Factory approver failed: {result['error']}",
+            f"Factory of {ref} failed",
+            failed=True,
         )
     message = f"Factory done: {result['verdict']}."
     if result.get("reasons"):
@@ -1180,7 +1228,7 @@ def _approve(store, ref, folder: Path, record, card, writer) -> int:
             f"Factory done: {result['verdict']}. The evidence gate found {count} problem{'' if count == 1 else 's'}: "
             f"see {VERDICT_NAME}."
         )
-    return _end(store, ref, folder, "done", message, f"Factory of {ref} done", writer)
+    return _end(store, ref, folder, "done", message, f"Factory of {ref} done", writer, verdict=result["verdict"])
 
 
 def summary(state: dict | None) -> dict | None:

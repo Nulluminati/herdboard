@@ -721,6 +721,7 @@ class _Context:
         self.args = args
         self.config = load_config(args.config)
         self.store = Store(self.config)
+        self.store.config_file = config_path(args.config)
         self.directory = args.directory or Path.cwd()
         register_checkout(self.directory)
         self._identity = False

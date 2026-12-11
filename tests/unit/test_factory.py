@@ -967,6 +967,71 @@ class WorkerTests(FactoryTestCase):
         self.assertNotIn("Verdict: approve", request)
 
 
+class HookFactoryTests(FactoryTestCase):
+    """The end of a run fires `factory.done` once, with its verdict or its status."""
+
+    def setUp(self):
+        super().setUp()
+        from herdboard import hooks
+
+        self.write_plan(verified_plan(lenses="code"))
+        self.start_factory(rounds=3)
+        self.commit(self.worktree, "a.txt", "a\n", "feat: a")
+        self.write_evidence()
+        self.ready()
+        self.fire = self.enterContext(patch.object(hooks, "fire", return_value=[]))
+
+    def done_events(self):
+        return [c for c in self.fire.call_args_list if c.args[1] == "factory.done"]
+
+    def test_hook_an_approved_run_fires_factory_done_with_the_verdict(self):
+        self.assertEqual(self.wait(), 0, self.errors.getvalue())
+        [event] = self.done_events()
+        self.assertEqual(event.args, (self.store, "factory.done", self.card.ref))
+        self.assertEqual(event.kwargs["verdict"], "approve")
+        self.assertIsNone(event.kwargs["status"])
+        self.assertEqual(event.kwargs["worktree"], str(self.worktree))
+        self.assertEqual(event.kwargs["branch"], self.record()["branch"])
+        self.assertEqual(event.kwargs["base"], self.record()["base"])
+
+    def test_hook_changes_needed_is_the_verdict(self):
+        self.fake.approval = approval("changes needed")
+        self.assertEqual(self.wait(), 0, self.errors.getvalue())
+        [event] = self.done_events()
+        self.assertEqual(event.kwargs["verdict"], "changes needed")
+
+    def test_hook_a_stop_by_the_user_fires_factory_done_stopped_once(self):
+        self.fake.reviewer_states["code"] = ["working"] * 1000
+
+        def stop_during_review(argv, timeout=120):
+            if argv[1:3] == ["agent", "get"] and argv[3] in self.fake.reviewers:
+                factory.stop(self.store, self.card.ref)
+            return FactoryHerdr.__call__(self.fake, argv, timeout)
+
+        with patch.object(start, "command", stop_during_review):
+            self.assertEqual(self.wait(), 1)
+        [event] = self.done_events()
+        self.assertEqual((event.kwargs["status"], event.kwargs["verdict"]), ("stopped", None))
+
+    def test_hook_a_gone_builder_fires_factory_done_stopped(self):
+        self.fake.builder_status = ["working", None]
+        self.assertEqual(self.wait(), 1)
+        [event] = self.done_events()
+        self.assertEqual(event.kwargs["status"], "stopped")
+
+    def test_hook_an_unexpected_error_fires_factory_done_failed(self):
+        with patch.object(factory, "wait_round", side_effect=KeyError("lens")):
+            self.assertEqual(self.wait(), 1)
+        [event] = self.done_events()
+        self.assertEqual(event.kwargs["status"], "failed")
+
+    def test_hook_a_finished_card_fires_factory_done_stopped(self):
+        self.store.done(self.card.ref)
+        self.assertEqual(self.wait(), 1)
+        [event] = self.done_events()
+        self.assertEqual(event.kwargs["status"], "stopped")
+
+
 class GateTests(FactoryTestCase):
     """A run under the evidence policy approves only with current, complete evidence."""
 

@@ -261,6 +261,8 @@ def _insert(cards: list[str], card_id: str, position: str) -> None:
 class Store:
     def __init__(self, config: Config, lock_timeout: float = 5.0):
         self.config = config
+        # The config file that the store came from, for the processes that it starts (see `hooks.fire`).
+        self.config_file: Path | None = None
         self.lock_timeout = lock_timeout
         self.lock_path = config.todos_dir / ".herdboard.lock"
         self.boards_dir = config.todos_dir / "boards"
@@ -882,16 +884,31 @@ class Store:
         _insert(target.cards, card_id, position)
 
     def move(self, ref: str, column: str, position: str = "bottom") -> CardView:
+        before = []
+
         def change(board, card, source):
+            before.append(source.name)
             self._move_card(card.id, source, self._target_column(board.file, column), position)
 
-        return self._modify(ref, change)
+        return self._moved(self._modify(ref, change), before[-1])
 
     def done(self, ref: str) -> CardView:
+        before = []
+
         def change(board, card, source):
+            before.append(source.name)
             self._move_card(card.id, source, self._done_column(board.file, board.path), "bottom")
 
-        return self._modify(ref, change)
+        return self._moved(self._modify(ref, change), before[-1])
+
+    def _moved(self, card: CardView, before: str) -> CardView:
+        """Fire the `card.moved` hooks of a card that entered another column. Hooks never fail the move."""
+        if card.column != before:
+            # Imported here: the hooks module and its imports are not needed for other store work.
+            from . import hooks
+
+            hooks.fire(self, "card.moved", card.ref, column=card.column, **{"from": before})
+        return card
 
     def toggle_item(self, ref: str, index: int, expected: CardView | None = None) -> CardView:
         """Check or clear the checklist item on body line `index` (0 is the first body line)."""
