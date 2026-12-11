@@ -568,13 +568,17 @@ def _stamp(moment: datetime) -> str:
     return moment.astimezone().strftime("%Y-%m-%d %H:%M")
 
 
-def spawn(store, automation: Automation, due: datetime) -> CardView:
+def spawn(store, automation: Automation, due: datetime, extra_body: str | None = None) -> CardView:
     """Add the automation's card to the first column of its board, with a copy of its attachments.
-    The card's title starts with `Automation: `, so the board and the user see where it came from."""
+    The card's title starts with `Automation: `, so the board and the user see where it came from.
+    `extra_body` is one more details line, such as the hook that started the run."""
     config = store.config
     path = store.ensure_inbox() if automation.board == "inbox" else store.resolve_board(automation.board)
     kind = config.type_named(automation.type) if automation.type else None
-    body = automation.body.splitlines() if automation.body.strip() else None
+    body = automation.body.splitlines() if automation.body.strip() else []
+    if extra_body:
+        body.append(extra_body)
+    body = body or None
     card = store.add(path, automation_title(automation.title), body=body, tags=automation.tags, type=kind)
     activity.append(store, card.ref, f"Spawned by automation {automation.id} for {_stamp(due)}.", "herdboard")
     try:
@@ -594,8 +598,17 @@ def _run_thinking(config: Config, automation: Automation) -> str | None:
     return automation.thinking
 
 
-def run(store, automation: Automation, due: datetime, *, skipped: int = 0, config_file: Path | None = None) -> dict:
-    """Spawn one card and start its agent. Failures are logged, recorded and notified, never retried."""
+def run(
+    store,
+    automation: Automation,
+    due: datetime,
+    *,
+    skipped: int = 0,
+    config_file: Path | None = None,
+    extra_body: str | None = None,
+) -> dict:
+    """Spawn one card and start its agent. Failures are logged, recorded and notified, never retried.
+    `extra_body` is one more details line of the card (see `spawn`)."""
     now = datetime.now().astimezone().isoformat(timespec="seconds")
     # A run that cannot start adds no card to the board.
     problem = plan_problem(store.config, automation)
@@ -605,7 +618,7 @@ def run(store, automation: Automation, due: datetime, *, skipped: int = 0, confi
         notify(f"herdboard: automation {automation.id} did not run", f"{automation.title}: {problem}")
         return {"id": automation.id, "card": None, "result": result, "skipped": skipped}
     try:
-        card = spawn(store, automation, due)
+        card = spawn(store, automation, due, extra_body)
     except HerdboardError as error:
         result = f"spawn_failed: {error}"
         # A card that was added stays on its board, linked to the automation.

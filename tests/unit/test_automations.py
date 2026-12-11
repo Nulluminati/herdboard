@@ -375,6 +375,17 @@ class SpawnTests(AutomationTestCase):
         self.assertEqual(log[0]["message"], f"Spawned by automation {added.id} for 2026-10-23 09:00.")
         self.assertEqual(log[0]["author"], "herdboard")
 
+    def test_spawn_adds_an_extra_details_line(self):
+        added = self.add(body="Look at the run.")
+        card = automations.spawn(
+            self.store, added, local(2026, 10, 23, 9, 0), extra_body="Triggered by hook h3k2: card.finished"
+        )
+        self.assertEqual(card.body, ["Look at the run.", "Triggered by hook h3k2: card.finished"])
+
+    def test_spawn_without_details_takes_the_extra_line_alone(self):
+        card = automations.spawn(self.store, self.add(), local(2026, 10, 23, 9, 0), extra_body="Triggered")
+        self.assertEqual(card.body, ["Triggered"])
+
     def test_spawn_does_not_repeat_the_automation_prefix(self):
         added = self.add(title="automation: Check security alerts")
         card = automations.spawn(self.store, added, local(2026, 10, 23, 9, 0))
@@ -394,6 +405,10 @@ class RunTests(AutomationTestCase):
         state = automations.read_state()[added.id]
         self.assertEqual(state["last_card"], result["card"])
         self.assertEqual(state["last_result"], "started")
+
+    def test_run_passes_the_extra_details_line_to_the_card(self):
+        result = automations.run(self.store, self.add(), local(2026, 10, 23, 9, 0), extra_body="Triggered by hook h3k2")
+        self.assertEqual(self.store.show(result["card"]).body, ["Triggered by hook h3k2"])
 
     def test_the_agent_settings_reach_the_start(self):
         added = self.add(agent="pi", model="zai/glm-5.3", thinking="high")
