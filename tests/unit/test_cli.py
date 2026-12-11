@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from herdboard import activity, cli, start, watch
+from herdboard import activity, cli, prompts, start, watch
 from herdboard.config import load_config
 from herdboard.model import ConflictError, IoError
 from herdboard.store import Store
@@ -1143,6 +1143,134 @@ class PullRequestReviewTests(CliTestCase):
     def test_outside_a_repository(self):
         data = self.run_json("prs", directory=self.plain, expect=1)
         self.assertIn("Git repository", data["error"]["message"])
+
+
+class PromptsCommandTests(CliTestCase):
+    """`herdboard prompts`: list, show and edit the override files of the board and global layers."""
+
+    def setUp(self):
+        super().setUp()
+        self.global_dir = self.config.parent / "prompts"
+        self.board = self.todos / "boards" / self.init_repo_board()
+        self.board_dir = self.board / "prompts"
+
+    def write(self, folder, name, text):
+        path = folder / f"{name}.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    def entries(self, data):
+        return {entry["name"]: entry for entry in data["prompts"]}
+
+    def test_prompts_list_names_every_prompt_and_the_layer_that_applies(self):
+        self.write(self.global_dir, "review/focus", "Global focus.")
+        self.write(self.board_dir, "lens/security", "Board security.")
+        self.write(self.global_dir, "review/extra", "Global extra.")
+        self.write(self.board_dir, "review/extra", "Board extra.")
+        data = self.run_json("prompts", "list", directory=self.repo)
+        self.assertEqual(data["board"], self.board.name)
+        self.assertEqual(data["global_dir"], str(self.global_dir))
+        self.assertEqual(data["board_dir"], str(self.board_dir))
+        entries = self.entries(data)
+        self.assertEqual(set(entries), set(prompts.names()))
+        self.assertEqual(entries["review/focus"], {"name": "review/focus", "kind": "section", "layers": ["global"]})
+        self.assertEqual(entries["lens/security"]["layers"], ["board"])
+        self.assertEqual(entries["lens/code"]["layers"], [])
+        self.assertEqual(
+            entries["review/extra"], {"name": "review/extra", "kind": "extra", "layers": ["global", "board"]}
+        )
+        out, _ = self.run_cli("prompts", "list", directory=self.repo)
+        self.assertIn("review/focus", out)
+        self.assertRegex(out, r"review/extra +global, board")
+        self.assertRegex(out, r"lens/code +default")
+
+    def test_prompts_list_outside_a_repository_board_uses_the_global_layer(self):
+        self.write(self.board_dir, "lens/security", "Board security.")
+        data = self.run_json("prompts", "list", directory=self.plain)
+        self.assertIsNone(data["board"])
+        self.assertIsNone(data["board_dir"])
+        self.assertEqual(self.entries(data)["lens/security"]["layers"], [])
+        named = self.run_json("prompts", "list", "--board", self.board.name, directory=self.plain)
+        self.assertEqual(self.entries(named)["lens/security"]["layers"], ["board"])
+        only_global = self.run_json("prompts", "list", "--global", directory=self.repo)
+        self.assertEqual(self.entries(only_global)["lens/security"]["layers"], [])
+
+    def test_prompts_list_creates_no_board(self):
+        other = Path(self.tmp.name) / "other"
+        other.mkdir()
+        git(other, "init", "-q")
+        git(other, "remote", "add", "origin", "https://github.com/acme/other.git")
+        before = sorted(path.name for path in (self.todos / "boards").iterdir())
+        self.run_json("prompts", "list", directory=other)
+        self.assertEqual(sorted(path.name for path in (self.todos / "boards").iterdir()), before)
+
+    def test_prompts_show_gives_the_effective_text(self):
+        data = self.run_json("prompts", "show", "review/focus", directory=self.repo)
+        self.assertEqual(data["text"], prompts.default_text("review/focus"))
+        self.assertEqual(data["layers"], [])
+        self.write(self.global_dir, "review/focus", "Global focus.\n")
+        self.write(self.board_dir, "review/focus", "Board focus.\n")
+        data = self.run_json("prompts", "show", "review/focus.md", directory=self.repo)
+        self.assertEqual((data["name"], data["text"], data["layers"]), ("review/focus", "Board focus.", ["board"]))
+        data = self.run_json("prompts", "show", "review/focus", "--global", directory=self.repo)
+        self.assertEqual(data["text"], "Global focus.")
+        out, _ = self.run_cli("prompts", "show", "review/focus", directory=self.repo)
+        self.assertEqual(out, "Board focus.\n")
+
+    def test_prompts_show_gives_the_stacked_extra_directions(self):
+        self.write(self.global_dir, "work/extra", "Global work.\n")
+        self.write(self.board_dir, "work/extra", "Board work.\n")
+        data = self.run_json("prompts", "show", "work/extra", directory=self.repo)
+        self.assertEqual(data["text"], "Global work.\n\nBoard work.")
+        self.assertEqual(data["layers"], ["global", "board"])
+
+    def test_prompts_show_an_unknown_name_is_an_error(self):
+        data = self.run_json("prompts", "show", "review/nope", directory=self.repo, expect=1)
+        self.assertEqual(data["error"]["code"], "prompt_unknown")
+
+    def test_prompts_edit_creates_a_section_from_the_default_and_prints_its_path(self):
+        data = self.run_json("prompts", "edit", "lens/security", directory=self.repo)
+        path = self.board_dir / "lens" / "security.md"
+        self.assertEqual(data, {"path": str(path), "layer": "board", "created": True, "edited": False})
+        self.assertEqual(path.read_text(), prompts.default_text("lens/security") + "\n")
+        path.write_text("Mine.\n")
+        again = self.run_json("prompts", "edit", "lens/security", directory=self.repo)
+        self.assertFalse(again["created"])
+        self.assertEqual(path.read_text(), "Mine.\n")
+
+    def test_prompts_edit_creates_an_empty_extra_file_in_the_chosen_layer(self):
+        data = self.run_json("prompts", "edit", "review/extra", "--global", directory=self.repo)
+        self.assertEqual(Path(data["path"]), self.global_dir / "review" / "extra.md")
+        self.assertEqual((self.global_dir / "review" / "extra.md").read_text(), "")
+        data = self.run_json("prompts", "edit", "review/extra", "--board", self.board.name, directory=self.plain)
+        self.assertEqual(Path(data["path"]), self.board_dir / "review" / "extra.md")
+        data = self.run_json("prompts", "edit", "plan/extra", directory=self.plain)
+        self.assertEqual((Path(data["path"]), data["layer"]), (self.global_dir / "plan" / "extra.md", "global"))
+        out, _ = self.run_cli("prompts", "edit", "work/extra", directory=self.repo)
+        self.assertEqual(out, f"{self.board_dir / 'work' / 'extra.md'}\n")
+
+    def test_prompts_edit_opens_the_editor_on_a_terminal(self):
+        editor = Path(self.tmp.name) / "editor.sh"
+        editor.write_text('#!/bin/sh\necho EDITED >> "$1"\n')
+        editor.chmod(0o755)
+        with (
+            mock.patch.dict(os.environ, {"VISUAL": "", "EDITOR": str(editor)}),
+            mock.patch.object(cli, "_interactive", return_value=True),
+        ):
+            self.run_cli("prompts", "edit", "review/extra", directory=self.repo)
+            data = self.run_json("prompts", "edit", "work/extra", directory=self.repo)
+        self.assertEqual((self.board_dir / "review" / "extra.md").read_text(), "EDITED\n")
+        self.assertFalse(data["edited"])
+        self.assertEqual((self.board_dir / "work" / "extra.md").read_text(), "")
+
+    def test_prompts_edit_prefers_visual_and_fails_when_the_editor_fails(self):
+        with (
+            mock.patch.dict(os.environ, {"VISUAL": "false", "EDITOR": "true"}),
+            mock.patch.object(cli, "_interactive", return_value=True),
+        ):
+            _, err = self.run_cli("prompts", "edit", "review/extra", directory=self.repo, expect=1)
+        self.assertIn("false", err)
 
 
 class ModuleTests(unittest.TestCase):

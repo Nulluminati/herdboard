@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import shlex
+import subprocess
 import sys
 from collections.abc import Callable
 from dataclasses import asdict
@@ -29,6 +30,7 @@ from . import (
     pr_write,
     watch,
 )
+from . import prompts as prompts_module
 from . import start as start_module
 from .agent_review import AgentReviewer
 from .config import AGENTS, THINKING_LEVELS, config_path, load_config, thinking_levels
@@ -431,6 +433,22 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="also with notes of yours that are not submitted, or changes in the worktree",
     )
+
+    sub = command("prompts", "list, show and edit the user's changes to what herdboard tells its agents")
+    prompt_actions = sub.add_subparsers(dest="action", required=True, parser_class=_Parser)
+
+    def prompt_action(name: str, help: str, takes_name: bool) -> None:
+        found = prompt_actions.add_parser(name, help=help)
+        _add_global_options(found, suppress=True)
+        if takes_name:
+            found.add_argument("name", help="such as lens/security or review/extra (see prompts list)")
+        layer = found.add_mutually_exclusive_group()
+        layer.add_argument("--board", help="a board's prompts; default: the board of the current repository")
+        layer.add_argument("--global", dest="global_layer", action="store_true", help="only the global prompts")
+
+    prompt_action("list", "every prompt section and extra directions, and the layer that applies", False)
+    prompt_action("show", "the text that a prompt takes", True)
+    prompt_action("edit", "create an override file if it is missing, and open it in $VISUAL or $EDITOR", True)
 
     sub = command("automation", "manage automations: a schedule that spawns a card and starts an agent on it")
     actions = sub.add_subparsers(dest="action", required=True, parser_class=_Parser)
@@ -2094,6 +2112,63 @@ def _automation_changes(ctx: _Context, adding: bool) -> dict:
     return changes
 
 
+def _prompt_layers(ctx: _Context) -> tuple[Prompts, Path | None]:
+    """The prompts that `prompts` acts on, and their board folder: --global, --board, else the board of the
+    current repository, else the global layer only."""
+    args = ctx.args
+    board = None
+    if args.board:
+        board = ctx.store.resolve_board(args.board)
+    elif not args.global_layer:
+        board = ctx.repo_board()
+    board_dir = prompts_module.board_dir(board) if board is not None else None
+    return Prompts(prompts_module.global_dir(config_path(args.config)), board_dir), board
+
+
+def _cmd_prompts(ctx: _Context) -> dict:
+    args = ctx.args
+    layers, board = _prompt_layers(ctx)
+    if args.action == "list":
+        return {
+            "board": board.name if board is not None else None,
+            "global_dir": str(layers.folders["global"]),
+            "board_dir": str(layers.folders["board"]) if board is not None else None,
+            "prompts": prompts_module.listing(layers),
+        }
+    name = prompts_module.parse_name(args.name)
+    if args.action == "show":
+        return {
+            "name": name,
+            "layers": prompts_module.layers(layers, name),
+            "text": prompts_module.effective_text(layers, name),
+        }
+    layer = "board" if board is not None else "global"
+    path, created = prompts_module.create(layers, name, layer)
+    editor = os.environ.get("VISUAL") or os.environ.get("EDITOR")
+    edited = bool(editor) and not args.json and _interactive()
+    if edited:
+        try:
+            code = subprocess.run([*shlex.split(editor), str(path)]).returncode
+        except OSError as error:
+            raise UsageError(f"Cannot run the editor {editor!r}: {error}") from error
+        if code:
+            raise UsageError(f"The editor {editor!r} ended with exit code {code}. The file: {path}")
+    return {"path": str(path), "layer": layer, "created": created, "edited": edited}
+
+
+def _prompts_text(action: str, result: dict) -> str:
+    if action == "list":
+        width = max(len(entry["name"]) for entry in result["prompts"])
+        lines = [f"{entry['name']:<{width}}  {', '.join(entry['layers']) or 'default'}" for entry in result["prompts"]]
+        folders = [f"Global: {result['global_dir']}"]
+        if result["board_dir"]:
+            folders.append(f"Board {result['board']}: {result['board_dir']}")
+        return "\n".join([*lines, "", *folders])
+    if action == "show":
+        return result["text"]
+    return "" if result["edited"] else result["path"]
+
+
 def _cmd_automation(ctx: _Context) -> dict:
     args, store = ctx.args, ctx.store
     name = args.action
@@ -2334,6 +2409,7 @@ COMMANDS = {
     "pr-review-finish": _cmd_pr_review_finish,
     "automation": _cmd_automation,
     "hook": _cmd_hook,
+    "prompts": _cmd_prompts,
 }
 
 
@@ -2456,6 +2532,12 @@ def _render(command: str, result: dict, as_json: bool, action: str | None = None
             print(f"{result['ref']}: option {entry['option']}: {entry['path']}")
         for entry in result["failed"]:
             print(f"herdboard: option {entry['option']} failed: {entry['error']}", file=sys.stderr)
+        return
+    if command == "prompts":
+        if as_json:
+            _emit_json(result)
+        elif text := _prompts_text(action, result):
+            print(text)
         return
     if command == "automation":
         if as_json:
@@ -2782,6 +2864,7 @@ def _main(argv: list[str] | None) -> int:
             "restore-panes",
             "details",
             "convert-store",
+            "prompts",
         ):
             _ensure_repo_board(ctx)
         result = COMMANDS[args.command](ctx)

@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import card_file, linear_source
+from . import card_file, linear_source, prompts
 from .card_file import BoardFile, CardFile
 from .config import MERGE_MODES, OBSOLETE_KEYS, Config, config_path, load_config
 from .identity import IdentityError, _canonical_identity, repo_identity
@@ -803,6 +804,69 @@ def check_hunk():
     return []
 
 
+# A Markdown heading or list item: structure that a one-line prompt loses when its lines are joined.
+MARKDOWN_STRUCTURE = re.compile(r"^\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s)")
+
+
+def check_prompt_folder(folder: Path) -> list:
+    """The findings of one prompt override folder: unknown, unreadable, empty or multi-line files."""
+    findings = []
+    if not folder.is_dir():
+        return findings
+    known = set(prompts.names())
+    for path in sorted(entry for entry in folder.rglob("*") if not entry.is_dir()):
+        relative = path.relative_to(folder).as_posix()
+        name = relative.removesuffix(".md")
+        if not relative.endswith(".md") or name not in known:
+            findings.append(
+                finding(
+                    "warning",
+                    "prompt_unknown",
+                    "herdboard does not read this file. Run `herdboard prompts list` for the names.",
+                    path,
+                )
+            )
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as error:
+            findings.append(finding("error", "prompt_invalid", f"cannot read: {error}", path))
+            continue
+        if name in prompts.SECTIONS and not text.strip():
+            findings.append(
+                finding(
+                    "warning",
+                    "prompt_empty",
+                    "The file is empty, so the prompt loses this section. Remove the file to use the default.",
+                    path,
+                )
+            )
+        prompt = name.removesuffix("/extra")
+        if prompt in prompts.ONE_LINE and any(MARKDOWN_STRUCTURE.match(line) for line in text.splitlines()):
+            findings.append(
+                finding(
+                    "warning",
+                    "prompt_multiline",
+                    "herdboard joins these extra directions into one line, so headings and lists lose their form.",
+                    path,
+                )
+            )
+    return findings
+
+
+def check_prompts(config_file, store) -> list:
+    """The prompt override files of the global folder and of every board folder."""
+    folders = [prompts.global_dir(config_file)]
+    try:
+        folders += [prompts.board_dir(board) for board in store.board_paths()]
+    except HerdboardError:
+        pass
+    findings = []
+    for folder in folders:
+        findings.extend(check_prompt_folder(folder))
+    return findings
+
+
 def diagnose(path=None, *, repair=False, offline=False):
     findings, fixed = [], []
     config = None
@@ -841,6 +905,7 @@ def diagnose(path=None, *, repair=False, offline=False):
         findings.extend(check_linear(config, boards, offline))
         findings.extend(check_automations(store))
         findings.extend(check_hooks(store))
+        findings.extend(check_prompts(path, store))
     state = linear_source.state_dir()
     findings.extend(check_starts(state / "starts.json"))
     if config is not None:

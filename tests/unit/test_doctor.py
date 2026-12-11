@@ -115,6 +115,54 @@ class DoctorTests(unittest.TestCase):
             ):
                 yield fake
 
+    def prompt_file(self, folder, name, data):
+        path = folder / "prompts" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        (path.write_bytes if isinstance(data, bytes) else path.write_text)(data)
+        return path
+
+    def test_good_prompt_files_have_no_findings(self):
+        board = self.board()
+        self.prompt_file(self.root, "review/focus.md", "Review for spelling.\n")
+        self.prompt_file(board, "review/extra.md", "## Notes\n\n- one\n")
+        self.prompt_file(board, "factory-round/extra.md", "Run the linter first.\nThen the tests.\n")
+        self.prompt_file(board, "work/extra.md", "")
+        found = [f for f in self.run_doctor()["findings"] if f["code"].startswith("prompt_")]
+        self.assertEqual(found, [])
+
+    def test_an_unknown_prompt_file_is_a_warning(self):
+        board = self.board()
+        unknown = [
+            self.prompt_file(board, "review/focuss.md", "x"),
+            self.prompt_file(self.root, "lens/extra.md", "x"),
+            self.prompt_file(board, "notes.txt", "x"),
+        ]
+        found = self.findings("prompt_unknown")
+        self.assertEqual(sorted(f["path"] for f in found), sorted(str(path) for path in unknown))
+        self.assertTrue(all(f["level"] == "warning" for f in found))
+
+    def test_an_empty_prompt_section_is_a_warning(self):
+        path = self.prompt_file(self.board(), "lens/security.md", " \n")
+        (found,) = self.findings("prompt_empty")
+        self.assertEqual((found["level"], found["path"]), ("warning", str(path)))
+        self.assertIn("default", found["message"])
+
+    def test_an_unreadable_prompt_file_is_an_error(self):
+        path = self.prompt_file(self.root, "plan/format.md", b"\xff\xfe bad")
+        (found,) = self.findings("prompt_invalid", expect=1)
+        self.assertEqual((found["level"], found["path"]), ("error", str(path)))
+
+    def test_markdown_structure_in_a_one_line_prompt_is_a_warning(self):
+        board = self.board()
+        paths = [
+            self.prompt_file(board, "factory-round/extra.md", "# Rules\nRun the linter.\n"),
+            self.prompt_file(self.root, "pr-feedback/extra.md", "Be kind.\n- Reply to each comment\n"),
+            self.prompt_file(board, "pr-feedback/extra.md", "1. Reply\n"),
+        ]
+        found = self.findings("prompt_multiline")
+        self.assertEqual(sorted(f["path"] for f in found), sorted(str(path) for path in paths))
+        self.assertTrue(all(f["level"] == "warning" for f in found))
+
     def test_invalid_boards_reported_together(self):
         paths = [self.board("a"), self.board("b"), self.board("c")]
         (paths[0] / "board.toml").write_text("format = [\n")

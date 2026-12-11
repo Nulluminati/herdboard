@@ -178,6 +178,57 @@ class Prompts:
         return "Prompt overrides: " + ", ".join(f"{name} ({', '.join(layers)})" for name, layers in self.used.items())
 
 
+def parse_name(name: str) -> str:
+    """An override name as the user gives it, with or without `.md`. An unknown name raises."""
+    found = name.removesuffix(".md")
+    if found not in names():
+        raise PromptError(f"No prompt {name!r}. Run `herdboard prompts list` for the names")
+    return found
+
+
+def kind(name: str) -> str:
+    return "section" if name in SECTIONS else "extra"
+
+
+def layers(prompts: Prompts, name: str) -> list[str]:
+    """The layers whose file a prompt takes: for a section the one that wins, for extra directions each one
+    that has a file. Empty: the default."""
+    present = [layer for layer in LAYERS if (path := prompts.path(name, layer)) is not None and path.is_file()]
+    return present[-1:] if kind(name) == "section" else present
+
+
+def listing(prompts: Prompts) -> list[dict]:
+    """Every override name, its kind and the layers that apply."""
+    return [{"name": name, "kind": kind(name), "layers": layers(prompts, name)} for name in names()]
+
+
+def effective_text(prompts: Prompts, name: str) -> str:
+    """The text that a prompt takes: a section's text, or the stacked extra directions, not wrapped."""
+    if kind(name) == "section":
+        return prompts.section(name)
+    return prompts.extra_text(name.removesuffix("/extra"))
+
+
+def create(prompts: Prompts, name: str, layer: str) -> tuple[Path, bool]:
+    """The override file of `name` in `layer`, created when it is missing: a section starts as a copy of its
+    default, extra directions start empty. Returns the path, and True when it was created."""
+    path = prompts.path(name, layer)
+    if path is None:
+        raise PromptError(f"No {layer} prompt folder", "usage")
+    if path.exists():
+        return path, False
+    text = default_text(name) + "\n" if kind(name) == "section" else ""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "x", encoding="utf-8") as handle:
+            handle.write(text)
+    except FileExistsError:
+        return path, False
+    except OSError as error:
+        raise PromptError(f"{path}: cannot create the prompt file: {error}", "io") from error
+    return path, True
+
+
 def board_folder(store, *, card=None, repository=None, board=None) -> Path | None:
     """The board folder whose overrides apply: a named board, a local card's own board, else the board of
     the repository. None when no board applies."""
