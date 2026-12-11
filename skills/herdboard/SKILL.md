@@ -327,7 +327,7 @@ Errors are JSON on stdout: `{"error": {"code": "...", "message": "..."}}`. Exit 
 | `new_repo_failed` | herdboard could not create the repository or its first commit. Tell the user the message; a missing git `user.name` or `user.email` is the usual cause. |
 | `worktree_create_failed` | Herdr could not create the worktree. Tell the user the message and `steps_done`. `invalid reference: HEAD` means the repository has no commit yet. Do not retry, and do not make a commit, unless the user asks. |
 | `bad_schedule` | The schedule text is not one of the forms in "Automations". The message lists them. Fix the text, or ask the user. |
-| `unknown_board` | The automation's board does not exist. Run `list` for the board names, or ask the user. |
+| `unknown_board` | The automation's or hook's board does not exist. Run `list` for the board names, or ask the user. |
 | `unsupported_platform`, `herdr_not_found`, `herdboard_not_found`, `timer_failed` | `automation timer` works on Linux (systemd) and macOS (launchd), and needs `herdr` and `herdboard` on the PATH. Tell the user the message. |
 | `update_check_failed` | `update` could not read the latest release from GitHub. Tell the user the message. |
 | `update_unsupported` | The Herdr plugin is a linked clone, not a GitHub install, and is older than the release. The command is current. Tell the user to run `git pull` in the clone. |
