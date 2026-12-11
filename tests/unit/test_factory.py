@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 from unittest.mock import MagicMock, call, patch
 
-from herdboard import activity, agent_review, attachments, factory, pi_extensions, start, verification
+from herdboard import activity, agent_review, attachments, factory, pi_extensions, prompts, start, verification
 from herdboard.config import Config
 from herdboard.linear_states import refuse
 from herdboard.model import HerdboardError
@@ -482,8 +482,8 @@ class RoundTests(FactoryTestCase):
         self.assertEqual(splits[1][2:5], [review["reviewers"][0]["pane_id"], "--direction", "down"])
         self.assertTrue(all("--no-focus" in split for split in splits))
         request = (self.folder / "round-1" / "security" / "request.md").read_text()
-        self.assertIn(factory.LENS_FOCUS["security"], request)
-        self.assertNotIn(agent_review.DEFAULT_FOCUS, request)
+        self.assertIn(prompts.default_text("lens/security"), request)
+        self.assertNotIn(prompts.default_text("review/focus"), request)
         self.assertNotIn("Earlier rounds", request)
         self.assertTrue((self.folder / "round-1" / "code" / "branch.patch").read_text())
         state = self.state()
@@ -640,6 +640,34 @@ class WorkerTests(FactoryTestCase):
         self.commit(self.worktree, "a.txt", "a\n", "feat: a")
         self.write_evidence()
         self.ready()
+
+    def test_every_factory_prompt_takes_the_board_prompts_and_logs_them(self):
+        board = self.store.show(self.card.ref).path / "prompts"
+        for name, text in (
+            ("lens/code", "BOARD CODE FOCUS"),
+            ("factory-round/extra", "Run the linter\nfirst."),
+            ("approver/extra", "BOARD APPROVER EXTRA"),
+        ):
+            (board / name).parent.mkdir(parents=True, exist_ok=True)
+            (board / f"{name}.md").write_text(text + "\n")
+        self.fake.findings["code"] = QUESTION
+        self.builder_fixes()
+        self.assertEqual(self.wait(), 0, self.errors.getvalue())
+        log = self.log()
+        for line in (
+            "Prompt overrides: lens/code (board)",
+            "Prompt overrides: factory-round/extra (board)",
+            "Prompt overrides: approver/extra (board)",
+        ):
+            self.assertEqual(log.count(line), 1, log)
+        self.assertIn("BOARD CODE FOCUS\n", (self.folder / "round-1" / "code" / "request.md").read_text())
+        self.assertIn(
+            "Answer the questions too. Extra directions from the user: Run the linter first. ", self.fake.prompts[0]
+        )
+        self.assertIn(
+            "## Extra directions from the user\n\nBOARD APPROVER EXTRA\n\nWrite your result in two files.",
+            (self.folder / "approver" / "request.md").read_text(),
+        )
 
     def test_no_confirmed_problems_after_a_fix_goes_to_the_approver(self):
         self.fake.findings["code"] = QUESTION

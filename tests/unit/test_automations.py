@@ -1330,6 +1330,15 @@ class PlanAutomationTests(LocalTime):
             self.assertIn(part, brief)
         self.assertIn("Planning started", self.log(added.id)[0])
 
+    def test_the_brief_uses_the_board_prompts_and_logs_them_on_the_automation(self):
+        (self.board / "prompts" / "automation-plan").mkdir(parents=True)
+        (self.board / "prompts" / "automation-plan" / "how-to-plan.md").write_text("1. BOARD STEPS\n")
+        added = self.add(self.board.stem)
+        self.planner.plan(added.id)
+        self.assertIn("## How to plan\n\n1. BOARD STEPS\n\n", self.brief())
+        self.assertEqual(self.log(added.id)[0], "Prompt overrides: automation-plan/how-to-plan (board)")
+        self.assertIn("Planning started", self.log(added.id)[1])
+
     def test_a_factory_automation_brief_asks_for_review_lenses(self):
         added = automations.add(self.store, title="Fix lint", schedule="every day", board=self.board.stem, factory=True)
         self.planner.plan(added.id)

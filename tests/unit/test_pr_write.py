@@ -117,6 +117,19 @@ class RequestTests(PrWriteTestCase):
         self.assertEqual(self.calls("pane", "split"), [])
         self.assertIsNone(self.fake.prompted)
 
+    def test_the_request_takes_the_board_prompts_and_logs_them(self):
+        board = self.store.show(self.card.ref).path / "prompts" / "pr-description"
+        board.mkdir(parents=True)
+        (board / "title.md").write_text("    BOARD TITLE GUIDE\n")
+        (board / "extra.md").write_text("BOARD EXTRA\n")
+        self.request()
+        text = (self.folder / "request.md").read_text()
+        self.assertIn("whatever the style of the repository:\n\n    BOARD TITLE GUIDE\n", text)
+        self.assertNotIn("<type>(<scope>): <summary>", text)
+        self.assertTrue(text.endswith("\n\n## Extra directions from the user\n\nBOARD EXTRA\n"))
+        overrides = [line for line in self.log() if line.startswith("Prompt overrides")]
+        self.assertEqual(overrides, ["Prompt overrides: pr-description/extra (board), pr-description/title (board)"])
+
     def test_the_request_holds_the_card_the_change_the_log_and_the_rules(self):
         self.store.edit(self.card.ref, body=["Use a 30 minute session."])
         activity.append(self.store, self.card.ref, "Chose a fixed timeout over a setting.", "pi")

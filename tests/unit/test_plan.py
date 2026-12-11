@@ -403,6 +403,27 @@ class RequestTests(PlanTestCase):
         plan.Planner(self.store, self.repo, config_file=custom).plan(self.card.ref)
         self.assertIn(f"--config {custom} --json show {self.card.ref}", self.brief())
 
+    def test_the_brief_uses_prompt_overrides_and_logs_them(self):
+        custom = self.root / "config" / "config.toml"
+        (custom.parent / "prompts" / "plan").mkdir(parents=True)
+        (custom.parent / "prompts" / "plan" / "how-to-plan.md").write_text("1. GLOBAL STEPS\n")
+        (self.board / "prompts" / "plan").mkdir(parents=True)
+        (self.board / "prompts" / "plan" / "extra.md").write_text("BOARD EXTRA\n")
+        plan.Planner(self.store, self.repo, config_file=custom).plan(self.card.ref)
+        text = self.brief()
+        self.assertIn("## How to plan\n\n1. GLOBAL STEPS\n\n", text)
+        self.assertIn("## Extra directions from the user\n\nBOARD EXTRA\n\n## Plan format", text)
+        self.assertEqual(
+            self.log(), ["Prompt overrides: plan/extra (board), plan/how-to-plan (global)", "Planning started: claude."]
+        )
+
+    def test_prompt_files_in_the_worktree_are_not_read(self):
+        (self.repo / "prompts" / "plan").mkdir(parents=True)
+        (self.repo / "prompts" / "plan" / "extra.md").write_text("REPOSITORY EXTRA\n")
+        self.planner.plan(self.card.ref)
+        self.assertNotIn("REPOSITORY EXTRA", self.brief())
+        self.assertEqual(self.log(), ["Planning started: claude."])
+
     def test_an_existing_plan_and_attachments_go_into_the_brief(self):
         source = self.root / "spec.md"
         source.write_text("Old plan.\n")

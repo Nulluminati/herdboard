@@ -1021,6 +1021,19 @@ class PullRequestReviewTests(CliTestCase):
         self.assertEqual(Path(checkout).resolve(), self.repo.resolve())
         self.assertEqual((repo, number, kind, model, thinking), ("acme/api", 7, "pi", "zai/glm-5.3", "high"))
 
+    def test_pr_review_uses_the_prompts_of_the_board_that_claims_the_repository(self):
+        board = self.todos / "boards" / self.init_repo_board()
+        (board / "prompts" / "pr-review").mkdir(parents=True)
+        (board / "prompts" / "pr-review" / "focus.md").write_text("BOARD PR FOCUS\n")
+        (self.repo / "prompts" / "pr-review").mkdir(parents=True)
+        (self.repo / "prompts" / "pr-review" / "extra.md").write_text("CHECKOUT EXTRA\n")
+        request = self.patch("request", return_value={"key": "acme/api#7"})
+        self.run_json("pr-review", "7", "--agent", "pi", directory=self.repo)
+        prompts = request.call_args.kwargs["prompts"]
+        self.assertEqual(prompts.section("pr-review/focus"), "BOARD PR FOCUS")
+        self.assertEqual(prompts.extra("pr-review"), "")
+        self.assertEqual(prompts.folders["global"], self.config.parent / "prompts")
+
     def test_pr_review_takes_the_remembered_level_of_its_model(self):
         self.config.write_text(
             f'todos_dir = "{self.todos}"\nstart_agent = "pi"\nstart_model = "zai/glm-5.3"\n'

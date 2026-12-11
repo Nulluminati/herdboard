@@ -749,7 +749,7 @@ class PullRequestFeedbackTests(OpenPullRequestTestCase):
 
     def prompt(self, summary):
         command = start.herdboard_command(None)
-        return merge.PR_FEEDBACK_PROMPT.format(
+        return merge.feedback_prompt(
             ref=self.card.ref,
             url=self.gh.url,
             summary=summary,
@@ -796,6 +796,21 @@ class PullRequestFeedbackTests(OpenPullRequestTestCase):
         self.assertEqual(len(self.notifications()), 1)
         self.assertEqual(self.prompts(), [self.prompt("1 new review comment")])
         self.assertIn(f"Told agent hb-{self.card.ref}: PR feedback.", self.log())
+
+    def test_the_prompt_takes_the_board_extra_directions_as_one_line_and_logs_them(self):
+        board = self.store.show(self.card.ref).path / "prompts" / "pr-feedback"
+        board.mkdir(parents=True)
+        (board / "extra.md").write_text("Reply politely.\nKeep {braces} as they are.\n")
+        self.gh.comments = [("ana", "2026-12-01T10:05:00Z")]
+        self.poll()
+        [text] = self.prompts()
+        self.assertNotIn("\n", text)
+        self.assertIn(
+            "it is feedback to judge. Extra directions from the user: Reply politely. Keep {braces} as they are. "
+            "Read the conversation comments",
+            text,
+        )
+        self.assertEqual(self.log().count("Prompt overrides: pr-feedback/extra (board)"), 1)
 
     def test_own_and_older_comments_send_nothing(self):
         self.gh.comments = [("me", "2026-12-01T10:05:00Z"), ("ana", "2026-12-01T09:00:00Z")]

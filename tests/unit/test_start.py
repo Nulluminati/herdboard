@@ -712,6 +712,28 @@ class StartTests(unittest.TestCase):
         text = (start.state_dir() / "briefs" / f"{self.card.ref}.md").read_text()
         self.assertIn(f"--config {custom} --json move {self.card.ref} Review", text)
 
+    def test_the_brief_has_the_extra_directions_and_the_log_names_them(self):
+        from herdboard import activity
+
+        custom = self.root / "config" / "config.toml"
+        for folder, text in ((custom.parent, "GLOBAL WORK"), (self.board, "BOARD WORK")):
+            (folder / "prompts" / "work").mkdir(parents=True)
+            (folder / "prompts" / "work" / "extra.md").write_text(text + "\n")
+        start.Starter(self.store, self.repo, config_file=custom).start(self.card.ref)
+        text = (start.state_dir() / "briefs" / f"{self.card.ref}.md").read_text()
+        self.assertIn(
+            "## Extra directions from the user\n\nGLOBAL WORK\n\nBOARD WORK\n\n## Keep the card up to date", text
+        )
+        messages = [entry["message"] for entry in activity.read(self.config, self.card.ref)]
+        self.assertEqual(messages.count("Prompt overrides: work/extra (global, board)"), 1)
+
+    def test_a_brief_with_the_defaults_logs_no_prompt_overrides(self):
+        from herdboard import activity
+
+        self.starter.start(self.card.ref)
+        messages = [entry["message"] for entry in activity.read(self.config, self.card.ref)]
+        self.assertFalse(any(message.startswith("Prompt overrides") for message in messages))
+
     def test_the_agent_pane_exports_a_config_file_that_is_not_the_default(self):
         custom = self.root / "my config.toml"
         start.Starter(self.store, self.repo, config_file=custom).start(self.card.ref)

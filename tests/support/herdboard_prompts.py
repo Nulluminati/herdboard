@@ -72,11 +72,6 @@ PR_RECORD = {
 }
 
 
-def _with(prompts) -> dict:
-    """The `prompts` argument, left out for the defaults."""
-    return {} if prompts is None else {"prompts": prompts}
-
-
 def _plan(prompts, **changes):
     arguments = dict(
         worktree=Path("/work/acme-shop/k2m4-coupon"),
@@ -91,7 +86,7 @@ def _plan(prompts, **changes):
         command="herdboard",
     )
     arguments.update(changes)
-    return plan.brief_text(CARD, **arguments, **_with(prompts))
+    return plan.brief_text(CARD, **arguments, prompts=prompts)
 
 
 def _automation_plan(prompts, **changes):
@@ -108,7 +103,7 @@ def _automation_plan(prompts, **changes):
     )
     arguments.update(changes)
     item = AUTOMATION if not arguments["repoless"] else Automation(id="a8", title="Sort the inbox", schedule="daily")
-    return automation_plan.brief_text(item, **arguments, **_with(prompts))
+    return automation_plan.brief_text(item, **arguments, prompts=prompts)
 
 
 def _work(prompts, **changes):
@@ -125,7 +120,7 @@ def _work(prompts, **changes):
         evidence=EVIDENCE,
     )
     arguments.update(changes)
-    return brief.brief_text(CARD, **arguments, **_with(prompts))
+    return brief.brief_text(CARD, **arguments, prompts=prompts)
 
 
 def _review(prompts, focus=None):
@@ -139,44 +134,43 @@ def _review(prompts, focus=None):
         browser=True,
         focus=focus,
         history="## Earlier rounds\n\nRead them first.",
-        **_with(prompts),
+        prompts=prompts,
     )
 
 
 def _repoless_review(prompts):
     return agent_review.repoless_request_text(
-        CARD, {**RECORD, "worktree_path": "/work/k2m4"}, REVIEW, CARD_FILES, browser=True, **_with(prompts)
+        CARD, {**RECORD, "worktree_path": "/work/k2m4"}, REVIEW, CARD_FILES, browser=True, prompts=prompts
     )
 
 
 def _lens(lens):
     def build(prompts):
-        return agent_review.request_text(
+        return factory.lens_request(
             CARD,
             RECORD,
             "main",
             FACTORY_RUN / "round-1" / lens,
             ["src/coupon.py"],
             CARD_FILES,
-            browser=True,
-            focus=factory.LENS_FOCUS[lens],
-            history="",
-            **_with(prompts),
+            lens,
+            "",
+            prompts,
         )
 
     return build
 
 
 def _approver(prompts):
-    return factory.policy_request(CARD, RECORD, FACTORY_RUN, FACTORY_RUN / "approver", 2, **_with(prompts))
+    return factory.policy_request(CARD, RECORD, FACTORY_RUN, FACTORY_RUN / "approver", 2, prompts=prompts)
 
 
 def _round(prompts, evidence=None):
-    return factory.builder_message("k2m4", FACTORY_RUN / "round-1", "herdboard", evidence, **_with(prompts))
+    return factory.builder_message("k2m4", FACTORY_RUN / "round-1", "herdboard", evidence, prompts=prompts)
 
 
 def _feedback(prompts):
-    return merge.PR_FEEDBACK_PROMPT.format(
+    return merge.feedback_prompt(
         ref="k2m4",
         url="https://github.com/acme/shop/pull/7",
         summary="2 new comments",
@@ -184,7 +178,7 @@ def _feedback(prompts):
         repo="shop",
         number="7",
         command="herdboard",
-        **_with(prompts),
+        prompts=prompts,
     )
 
 
@@ -197,16 +191,16 @@ def _description(prompts, templates=()):
         list(templates),
         LOG,
         "herdboard",
-        **_with(prompts),
+        prompts=prompts,
     )
 
 
 def _pr_review(prompts):
-    return pr_reviews.prompt_text(PR_RECORD, PULL_REQUEST, "pi", **_with(prompts))
+    return pr_reviews.prompt_text(PR_RECORD, PULL_REQUEST, "pi", prompts=prompts)
 
 
 def _mockup(prompts, images=()):
-    return mockup._instruction("  A checkout form with a coupon field.\n", "high", list(images), **_with(prompts))
+    return mockup._instruction("  A checkout form with a coupon field.\n", "high", list(images), prompts=prompts)
 
 
 CASES = {

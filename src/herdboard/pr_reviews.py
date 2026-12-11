@@ -20,7 +20,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import activity, agent_review, pi_extensions, sandbox, start
+from .identity import RepoIdentity
 from .model import HerdboardError
+from .prompts import Prompts, prompts_for
 from .start import _lock, _read, _write, herdr, safe_key, state_dir
 
 STATE_FILE = "pr_reviews.json"
@@ -621,9 +623,14 @@ def reviewer_arguments(
     ]
 
 
-def prompt_text(record: dict, pr: PullRequest, kind: str | None = None) -> str:
+def prompt_text(record: dict, pr: PullRequest, kind: str | None = None, prompts: Prompts | None = None) -> str:
+    """The reviewer's request. `prompts` (None: the defaults) gives the review focus (step 4) and the user's
+    extra directions before the rules. The rules and the security section stay fixed."""
+    prompts = prompts or Prompts.defaults()
     repo, number, session = record["repo"], record["number"], record["hunk_session"]
     author = AUTHORS[kind or record.get("agent") or "claude"]
+    extra = prompts.extra("pr-review")
+    extra_block = f"{extra}\n\n" if extra else ""
     return f"""# Pull request review
 
 Review the GitHub pull request {repo}#{number}: {pr.title}
@@ -639,13 +646,13 @@ Review the GitHub pull request {repo}#{number}: {pr.title}
 2. Read the PR: `gh pr view {number} --repo {repo} --json title,body,author,files,commits,comments,reviews`,
    `gh pr diff {number} --repo {repo}` and `gh pr checks {number} --repo {repo}`.
 3. Read the surrounding code in the checkout when you need context.
-4. Review the change for bugs, security problems, missing tests and unclear code.
+4. {prompts.section("pr-review/focus")}
 5. Add each finding as one note on the diff line it is about:
    `hunk session comment add {session} --file PATH --new-line N --summary "..." --rationale "..." --author {author}`
    Use `--old-line N` for a removed line. Put the severity (high, medium or low) at the start of the summary.
 6. End with a short summary in this chat: the verdict, and the notes you added.
 
-## Rules
+{extra_block}## Rules
 
 - Do not edit, create or delete files.
 - You may run any read-only command, such as `git log`, `grep` or other `gh` reads.
@@ -699,8 +706,17 @@ def _agent_status(record: dict) -> str | None:
     return None
 
 
-def start_reviewer(key: str, record: dict, pr: PullRequest, kind: str, model: str | None, thinking: str | None) -> dict:
-    """Start the reviewer in the workspace's root pane, or give a running one the new request."""
+def start_reviewer(
+    key: str,
+    record: dict,
+    pr: PullRequest,
+    kind: str,
+    model: str | None,
+    thinking: str | None,
+    prompts: Prompts | None = None,
+) -> dict:
+    """Start the reviewer in the workspace's root pane, or give a running one the new request. `prompts` are
+    those of the board of the pull request's repository; None means the defaults."""
     name = record.get("agent_name") or _agent_name(record["repo"], record["number"])
     running = bool(record.get("agent_name")) and _agent_status(record) is not None
     # A running agent keeps its kind, model and thinking level, so a request for others cannot reach it.
@@ -714,7 +730,7 @@ def start_reviewer(key: str, record: dict, pr: PullRequest, kind: str, model: st
     path = _request_path(key, ".md")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(prompt_text(record, pr, kind), encoding="utf-8")
+        path.write_text(prompt_text(record, pr, kind, prompts), encoding="utf-8")
     except OSError as error:
         raise PrReviewError(f"{path}: cannot write the review request: {error}", "io") from error
     # Herdr rejects line breaks in agent arguments, so the request is a file and the message names it.
@@ -789,6 +805,14 @@ def start_reviewer(key: str, record: dict, pr: PullRequest, kind: str, model: st
     }
 
 
+def prompts_for_repo(store, config_file: Path | None, repo: str) -> Prompts:
+    """The prompts of the board that claims GitHub repository `repo` (`owner/name`), else the global ones.
+    Never the pull request's checkout: a stranger writes it."""
+    segments = tuple(part.lower() for part in repo.split("/"))
+    identity = RepoIdentity("/".join(("github.com", *segments)), "github.com", segments)
+    return prompts_for(store, config_file, repository=identity)
+
+
 def _validate(kind: str, model: str | None, thinking: str | None) -> None:
     from .config import AGENTS, thinking_levels
 
@@ -801,8 +825,17 @@ def _validate(kind: str, model: str | None, thinking: str | None) -> None:
         raise PrReviewError(f"Thinking must be one of {', '.join(levels)}", "usage")
 
 
-def request(checkout, repo: str, number: int, kind: str, model: str | None = None, thinking: str | None = None) -> dict:
-    """Open the PR's workspace and Hunk, then start the reviewer agent and its worker."""
+def request(
+    checkout,
+    repo: str,
+    number: int,
+    kind: str,
+    model: str | None = None,
+    thinking: str | None = None,
+    prompts: Prompts | None = None,
+) -> dict:
+    """Open the PR's workspace and Hunk, then start the reviewer agent and its worker. `prompts` come from
+    `prompts_for_repo`; None means the defaults. A pull request has no card, so nothing logs their use."""
     _validate(kind, model, thinking)
     key = review_key(repo, number)
     pr = view_pr(checkout, repo, number)
@@ -824,7 +857,7 @@ def request(checkout, repo: str, number: int, kind: str, model: str | None = Non
             _, _, failed, error = _restore_notes(key, record)
             if failed:
                 raise _refused_notes(key, failed, error)
-        return start_reviewer(key, record, pr, kind, model, thinking)
+        return start_reviewer(key, record, pr, kind, model, thinking, prompts)
 
 
 # The worker

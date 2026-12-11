@@ -21,6 +21,7 @@ from . import start as start_module
 from .agent_review import _notify, _reviewer_status, reviewer_arguments, start_worker
 from .config import thinking_levels
 from .model import HerdboardError, commit_type
+from .prompts import Prompts, for_card, log_use
 from .start import Starter, _lock, _read, _write, agent_live, find_record, herdr, safe_key, state_dir
 
 # Writing a description takes minutes; the worker gives up after this.
@@ -28,32 +29,6 @@ WRITE_TIMEOUT_SECONDS = 30 * 60
 POLL_SECONDS = 5
 # The folders where GitHub looks for pull request templates; "" is the repository root.
 TEMPLATE_FOLDERS = ("", ".github", "docs")
-
-DEFAULT_FORMAT = """    <title>
-
-    ## Why
-    One to three sentences: what was wrong or missing, and who it affected.
-
-    ## What changed
-    The approach and the decisions, not a list of changed files.
-
-    ## Trade-offs
-    What was given up, or the risks. Leave this section out when there are none.
-
-    ## Testing
-    How the change was checked.
-"""
-
-TITLE_GUIDE = """    <type>(<scope>): <summary>
-
-    - Type: one of `feat` (a new feature), `fix` (a bug fix), `docs` (documentation only),
-      `refactor` (no change in behavior), `perf` (faster), `test` (tests only), `build` (build or
-      dependencies), `ci` (continuous integration), `chore` (other upkeep).
-    - Scope: optional. The part of the code that changed, in one lower case word, such as `auth`.
-    - Summary: imperative mood ("add", not "added" or "adds"), lower case first word, no period.
-    - The whole title is at most 72 characters.
-    - A breaking change puts `!` before the colon: `feat(api)!: remove the v1 routes`.
-"""
 
 
 def find_templates(worktree: Path) -> list[Path]:
@@ -78,8 +53,18 @@ def card_text(card) -> tuple[str, str]:
 
 
 def request_text(
-    card, ref: str, data: dict, folder: Path, templates: list[Path], entries: list[dict], command: str
+    card,
+    ref: str,
+    data: dict,
+    folder: Path,
+    templates: list[Path],
+    entries: list[dict],
+    command: str,
+    prompts: Prompts | None = None,
 ) -> str:
+    """The writer's request. `prompts` (None: the defaults) gives the title guide, the format for a repository
+    without a template, and the user's extra directions at the end."""
+    prompts = prompts or Prompts.defaults()
     title, description = card_text(card)
     log = "\n".join(f"- {e['time']} · {e['author']} · {e['message']}" for e in entries) or "- (none)"
     if len(templates) == 1:
@@ -88,8 +73,11 @@ def request_text(
         listed = "\n".join(f"- `{path}`" for path in templates)
         template = f"Pick the template that fits, and follow it: the same headings in the same order.\n{listed}"
     else:
-        template = f"The repository has no template. Use this format:\n\n{DEFAULT_FORMAT}"
+        default_format = prompts.section("pr-description/format")
+        template = f"The repository has no template. Use this format:\n\n{default_format}\n"
     kind = f"- The card is a {card.type}: the title type is `{commit_type(card.type)}`.\n" if card.type else ""
+    extra = prompts.extra("pr-description")
+    extra_block = f"\n{extra}\n" if extra else ""
     return f"""# Pull request description
 
 Write the title and description of a pull request for this work.
@@ -109,7 +97,8 @@ Write `{folder / "pr.md"}`. Its first line is the title. The rest is the descrip
 
 - The title follows this guide, whatever the style of the repository:
 
-{TITLE_GUIDE}{kind}
+{prompts.section("pr-description/title")}
+{kind}
 - {template}
 - Keep it short. Write plain prose. Use the `humanizer` skill if you have it.
 - Explain why the change exists, not only what changed. Do not list the changed files.
@@ -120,7 +109,7 @@ Write `{folder / "pr.md"}`. Its first line is the title. The rest is the descrip
 - Do not run the project's code, tests or builds. Do not start a server. Do not use `terminal-browser`.
 - To change the description after the pull request opens, edit `{folder / "pr.md"}` and run
   `{command} pr-sync {ref}`.
-"""
+{extra_block}"""
 
 
 def prompt_text(folder: Path, ref: str, command: str) -> str:
@@ -160,8 +149,10 @@ def request(merger, card, ref, key, record, worktree: Path, base: str, rewrite_u
         requests.mkdir(parents=True, exist_ok=True)
         folder = Path(tempfile.mkdtemp(prefix=f"{safe_key(key)}-{time.strftime('%Y%m%d-%H%M%S')}-", dir=requests))
         (folder / "branch.patch").write_text(patch, encoding="utf-8", errors="surrogateescape")
+        prompts = for_card(merger.store, merger.config_file, card, record.get("checkout"))
         (folder / "request.md").write_text(
-            request_text(card, ref, data, folder, find_templates(worktree), entries, command), encoding="utf-8"
+            request_text(card, ref, data, folder, find_templates(worktree), entries, command, prompts),
+            encoding="utf-8",
         )
     except OSError as error:
         raise merge.MergeError(f"{requests}: cannot write the pull request request: {error}", "io") from error
@@ -210,6 +201,7 @@ def request(merger, card, ref, key, record, worktree: Path, base: str, rewrite_u
     persist()
     # The worker reads the request from here: the start record is gone once the card is finished.
     (folder / "pr_write.json").write_text(json.dumps(data), encoding="utf-8")
+    log_use(merger.store, ref, prompts)
     activity.append(merger.store, ref, f"PR description requested from {writer}.", "herdboard")
     config_file = ["--config", str(merger.config_file)] if merger.config_file else []
     try:

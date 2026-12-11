@@ -103,10 +103,11 @@ class StartCliTests(unittest.TestCase):
         ):
             with self.subTest(kind=kind, level=level):
                 config.start_thinking = level
-                args = SimpleNamespace(agent=kind, model=None, thinking=None, number=42)
-                ctx = SimpleNamespace(args=args, config=config)
+                args = SimpleNamespace(agent=kind, model=None, thinking=None, number=42, config=None)
+                ctx = SimpleNamespace(args=args, config=config, store=None)
                 with (
                     patch.object(cli, "_pr_target", return_value=(self.root, "owner/repo")),
+                    patch.object(cli.pr_reviews, "prompts_for_repo", return_value=None),
                     patch.object(cli.pr_reviews, "request") as request,
                 ):
                     cli._cmd_pr_review(ctx)

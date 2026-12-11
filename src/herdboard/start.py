@@ -30,6 +30,7 @@ from .linear_pins import add_pin
 from .linear_source import state_dir
 from .linear_states import StateChoices, refuse, resolve_state
 from .model import ConflictError, HerdboardError, IoError, NotFoundError, commit_type
+from .prompts import for_card, log_use
 from .store import CardView
 
 # A card's Hunk review pane stays open only while the card is in this column.
@@ -1243,7 +1244,8 @@ class Starter:
 
         running = record.get("factory") or {}
         factory_folder = running.get("folder") if running.get("status") in FACTORY_ACTIVE else None
-        return write_brief(
+        prompts = for_card(self.store, self.config_file, card, record.get("checkout"))
+        brief = write_brief(
             lock_key,
             brief_text(
                 card,
@@ -1269,8 +1271,11 @@ class Starter:
                     if factory_folder is not None and running.get("verification")
                     else None
                 ),
+                prompts=prompts,
             ),
         )
+        log_use(self.store, card.ref, prompts)
+        return brief
 
     def launch_agent(self, card, record, agent, model, thinking, lock_key, persist, linear=False, note=None, log=()):
         """Start an agent in the record's pane, with a brief file for the card."""

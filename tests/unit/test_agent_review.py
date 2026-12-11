@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from herdboard import activity, agent_review, attachments, pi_extensions, review, sandbox, start
+from herdboard import activity, agent_review, attachments, pi_extensions, prompts, review, sandbox, start
 from support.git_env import isolated
 from support.herdboard_agent_review import NO_FINDINGS, ReviewerHerdr, findings_text
 from support.herdboard_cli import CliTestCase
@@ -221,6 +221,32 @@ class RequestTests(AgentReviewTestCase):
                     else:
                         self.assertNotIn("terminal-browser", text)
 
+    def test_a_request_uses_the_board_focus_and_the_global_extra_and_logs_them(self):
+        custom = self.root / "config" / "config.toml"
+        (custom.parent / "prompts" / "review").mkdir(parents=True)
+        (custom.parent / "prompts" / "review" / "extra.md").write_text("End each finding title with [custom].\n")
+        board = self.store.show(self.card.ref).path / "prompts" / "review"
+        board.mkdir(parents=True)
+        (board / "focus.md").write_text("Review only for spelling mistakes in comments.\n")
+        self.started()
+        self.commit(self.worktree, "a.txt", "a\n", "feat: a")
+        self.reviewer = agent_review.AgentReviewer(self.store, self.repo, config_file=custom)
+        self.request()
+        text = (self.folder / "request.md").read_text()
+        self.assertIn("Review only for spelling mistakes in comments.\nCheck that it does what the card asks.", text)
+        self.assertNotIn(prompts.default_text("review/focus"), text)
+        self.assertIn(
+            "## Extra directions from the user\n\nEnd each finding title with [custom].\n\nWrite your findings", text
+        )
+        overrides = [line for line in self.log() if line.startswith("Prompt overrides")]
+        self.assertEqual(overrides, ["Prompt overrides: review/extra (global), review/focus (board)"])
+
+    def test_a_request_with_the_defaults_logs_no_prompt_overrides(self):
+        self.started()
+        self.commit(self.worktree, "a.txt", "a\n", "feat: a")
+        self.request()
+        self.assertFalse(any(line.startswith("Prompt overrides") for line in self.log()))
+
     def test_a_request_with_a_focus_and_history_replaces_the_review_line(self):
         record = {"ref": self.card.ref, "worktree_path": str(self.repo), "branch": "test"}
         text = agent_review.request_text(
@@ -233,10 +259,10 @@ class RequestTests(AgentReviewTestCase):
             history="## Earlier rounds\n- round 1 answers",
         )
         self.assertIn("Review this change for security only.", text)
-        self.assertNotIn(agent_review.DEFAULT_FOCUS, text)
+        self.assertNotIn(prompts.default_text("review/focus"), text)
         self.assertLess(text.index("## Earlier rounds"), text.index("Write your findings"))
         plain = agent_review.request_text(self.card, record, "main", self.root, [])
-        self.assertIn(agent_review.DEFAULT_FOCUS, plain)
+        self.assertIn(prompts.default_text("review/focus"), plain)
         self.assertNotIn("Earlier rounds", plain)
 
     def test_codex_reviewer_rejects_pi_only_thinking(self):

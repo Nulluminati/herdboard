@@ -21,7 +21,6 @@ from .config import AGENTS, thinking_levels
 from .model import HerdboardError
 from .plan import (
     FACTORY_LENSES_RULE,
-    PLAN_FORMAT,
     VERIFICATION_RULE,
     PlanError,
     _mtime,
@@ -29,6 +28,7 @@ from .plan import (
     _plans_path,
     planner_arguments,
 )
+from .prompts import Prompts, log_use, prompts_for
 from .start import (
     Starter,
     StartError,
@@ -62,7 +62,12 @@ def brief_text(
     log: list[dict],
     plan_file: Path,
     command: str,
+    prompts: Prompts | None = None,
 ) -> str:
+    """The automation planner's brief. `prompts` gives the sections and extra directions that the user can
+    change; None means the defaults."""
+    prompts = prompts or Prompts.defaults()
+    extra = prompts.extra("automation-plan")
     lines = [
         f"# Plan automation: {item.title}",
         "",
@@ -120,27 +125,19 @@ def brief_text(
     lines += [
         "## How to plan",
         "",
-        "1. Read the automation, its attachments and the code that the work touches. Find the facts in the "
-        "repository yourself; ask the user only for decisions.",
-        "2. Make a list of the unknowns: unclear behavior, choices between approaches, edge cases, limits.",
-        "3. Ask the user about them. Ask a few questions at a time. Give the options and recommend one. Ask a "
-        "question that depends on another answer in a later round.",
-        "4. Write the plan for an agent that works alone. Name each check, each command and when to stop. Say "
-        "what the agent does when something is unclear: it logs the question on its card and moves the card "
-        "to Review. Do not invent an answer to a required decision: write it in the plan, or tell the agent "
-        "to stop at it.",
-        "5. Tell the user when the plan is saved. herdboard records each save in the automation's log.",
-        *([] if repoless else ["6. Revert your code changes. Check with `git status` that the worktree is clean."]),
+        prompts.section("automation-plan/how-to-plan-repoless" if repoless else "automation-plan/how-to-plan"),
         "",
         f"Write the plan to `{plan_file}` and to no other file. Do not change the automation: its title, "
         "details and schedule are the user's text.",
         f"Read the automation again with `{command} --json automation list`.",
         "",
+        *([extra, ""] if extra else []),
         "## Plan format",
         "",
         "Write for an agent that has not seen this conversation. Be specific: name files, functions and commands.",
         "",
-        PLAN_FORMAT,
+        prompts.section("plan/format"),
+        "",
     ]
     if item.factory:
         lines += [FACTORY_LENSES_RULE, "", VERIFICATION_RULE]
@@ -256,6 +253,7 @@ class AutomationPlanner:
             worktree = Path(place["worktree_path"])
             pane = place["pane_id"]
             plan_file = attachments.plan_path(self.config, ref)
+            prompts = prompts_for(self.store, self.config_file, board=item.board)
             brief = write_brief(
                 f"{ref}-plan",
                 brief_text(
@@ -269,8 +267,10 @@ class AutomationPlanner:
                     log=activity.read(self.config, ref),
                     plan_file=plan_file,
                     command=herdboard_command(self.config_file),
+                    prompts=prompts,
                 ),
             )
+            log_use(self.store, ref, prompts)
             plan_mtime = _mtime(plan_file)
             prompt = _one_line(
                 f"Plan herdboard automation {ref}: {item.title}. Read the brief at {brief} first; "

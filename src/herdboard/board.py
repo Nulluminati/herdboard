@@ -3327,9 +3327,12 @@ class KeyBar(Static):
 class PullRequestService:
     """The pull request list's calls into `pr_reviews`, for the main checkout of the board's directory."""
 
-    def __init__(self, directory: Path):
+    def __init__(self, directory: Path, store=None, config_file: Path | None = None):
         self.directory = Path(directory)
         self._target: tuple[Path, str] | None = None
+        # For the prompts of the board that claims the repository; without a store, the defaults.
+        self.store = store
+        self.config_file = config_file
 
     def target(self) -> tuple[Path, str]:
         if self._target is None:
@@ -3354,7 +3357,8 @@ class PullRequestService:
 
     def review(self, number: int, kind: str, model: str | None, thinking: str | None) -> dict:
         checkout, repo = self.target()
-        return pr_reviews.request(checkout, repo, number, kind, model, thinking)
+        prompts = pr_reviews.prompts_for_repo(self.store, self.config_file, repo) if self.store is not None else None
+        return pr_reviews.request(checkout, repo, number, kind, model, thinking, prompts=prompts)
 
     def refresh(self, number: int) -> dict:
         return pr_reviews.refresh(self.key(number))
@@ -6082,7 +6086,7 @@ class HerdboardApp(App):
         self.restart_factory_card = restart_factory_card
         self.directory = directory or Path.cwd()
         # The pull request list's calls into `pr_reviews`; `open_prs` opens the board on that list.
-        self.pr_service = pr_service or PullRequestService(self.directory)
+        self.pr_service = pr_service or PullRequestService(self.directory, store, config_file)
         self.open_prs = open_prs
         # The agent logo font is installed, so agent names show their logos.
         self.agent_logos = agent_logos

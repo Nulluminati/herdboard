@@ -23,6 +23,7 @@ from .brief import _one_line
 from .config import AGENTS, thinking_levels
 from .linear_cards import LINEAR_REF, issue_card
 from .model import HerdboardError, NotFoundError
+from .prompts import Prompts, for_card, log_use
 from .start import (
     Starter,
     StartError,
@@ -46,26 +47,6 @@ POLL_SECONDS = 5
 # How long the worker waits for a busy work agent before it sends the changed plan.
 AGENT_WAIT_SECONDS = 30 * 60
 
-PLAN_FORMAT = """    # Plan: <title>
-
-    ## Goal
-    What the work achieves, and for whom. Two or three sentences.
-
-    ## Decisions
-    - Each decision the user made, and why.
-
-    ## Steps
-    1. One bounded change per step, with the files or modules it touches.
-
-    ## Testing
-    The tests to write, and how to check the change by hand.
-
-    ## Out of scope
-    What the work does not do.
-
-    ## Open questions
-    What is still unknown. Write "None." when nothing is.
-"""
 # A factory run (`start --factory`) reads the contract's `lenses` key to choose its review lenses.
 FACTORY_LENSES_RULE = (
     "When the card may run as a factory, choose its review lenses with the `lenses` key of the "
@@ -125,29 +106,6 @@ Write the plan for the workflow:
   and the correctness checks.
 """
 
-HOW_TO_PLAN_WITHOUT_REPOSITORY = [
-    "1. Read the card, its attachments and the code that the work touches.",
-    "2. Make a list of the unknowns: unclear behavior, choices between approaches, edge cases, limits.",
-    "3. Ask the user about them. Ask a few questions at a time. Give the options and recommend one.",
-    "4. Write the plan when the main questions have answers. Write it again each time a decision changes.",
-    "5. Tell the user when the plan is saved. herdboard records each save in the card's log.",
-]
-HOW_TO_PLAN = [
-    "1. Read the card, its attachments and the code that the work touches. Find the facts yourself: commands, "
-    "test layout, public interfaces. Do not ask the user for a fact that you can look up.",
-    "2. Make a list of the decisions that are still open: unclear behavior, choices between approaches, edge "
-    "cases, limits. Note which decisions depend on others.",
-    "3. Ask the user about the decisions whose prerequisites have answers. Ask a few numbered questions at a "
-    "time. Give the options and recommend one. Ask a dependent question in a later round, after its "
-    "prerequisite has an answer.",
-    "4. Agree with the user on the test boundaries: the public interfaces where the tests observe behavior. "
-    "Make each step one small change with its own observable check.",
-    "5. Write the plan when the main questions have answers. Record each decision, each check that you leave "
-    "out and why, when the work must stop, and what is still unknown. Write it again each time a decision "
-    "changes.",
-    "6. Tell the user when the plan is saved. herdboard records each save in the card's log.",
-]
-
 
 class PlanError(HerdboardError):
     def __init__(self, message, code):
@@ -199,8 +157,14 @@ def brief_text(
     command: str,
     repoless: bool = False,
     new_repo_path: Path | None = None,
+    prompts: Prompts | None = None,
 ) -> str:
+    """The planner's brief. `prompts` gives the sections and extra directions that the user can change;
+    None means the defaults."""
+    prompts = prompts or Prompts.defaults()
     linear = card.source == "linear"
+    no_repository = repoless or new_repo_path is not None
+    extra = prompts.extra("plan")
     lines = [
         f"# Plan: {card.title}",
         "",
@@ -291,26 +255,21 @@ def brief_text(
         "",
         "## How to plan",
         "",
-        *(
-            HOW_TO_PLAN_WITHOUT_REPOSITORY
-            if repoless or new_repo_path is not None
-            else [
-                *HOW_TO_PLAN,
-                "7. Revert your code changes. Check with `git status` that the worktree is as it was.",
-            ]
-        ),
+        prompts.section("plan/how-to-plan-repoless" if no_repository else "plan/how-to-plan"),
         "",
         f"Write the plan to `{plan_file}` and to no other file. Do not change the card title or details: "
         "they are the user's text.",
         f"Read the card again with `{command} --json show {card.ref}`.",
         "",
+        *([extra, ""] if extra else []),
         "## Plan format",
         "",
         "Write for an agent that has not seen this conversation. Be specific: name files, functions and commands.",
         "",
-        PLAN_FORMAT,
+        prompts.section("plan/format"),
+        "",
     ]
-    if not (repoless or new_repo_path is not None):
+    if not no_repository:
         lines += [FACTORY_LENSES_RULE, "", VERIFICATION_RULE]
     return "\n".join(lines)
 
@@ -429,6 +388,7 @@ class Planner:
                     work_agent = agent_live(record)
                 except HerdboardError:
                     work_agent = False
+            prompts = for_card(self.store, self.config_file, card, record.get("checkout"))
             brief = write_brief(
                 safe_key(ref) + "-plan",
                 brief_text(
@@ -445,8 +405,10 @@ class Planner:
                     command=herdboard_command(self.config_file),
                     repoless=record.get("mode") == start_module.REPOLESS,
                     new_repo_path=new_repo_path,
+                    prompts=prompts,
                 ),
             )
+            log_use(self.store, ref, prompts)
             # Read before the launch: the agent can save the plan while `agent start` waits for it.
             plan_mtime = _mtime(plan_file)
             prompt = _one_line(

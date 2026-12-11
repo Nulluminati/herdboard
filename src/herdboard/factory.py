@@ -39,6 +39,7 @@ from .config import LENSES, FactoryRun, Role
 from .linear_cards import LINEAR_REF
 from .linear_states import refuse
 from .model import HerdboardError, NotFoundError
+from .prompts import Prompts, for_card, log_use
 from .review import ReviewError
 from .start import REVIEW_COLUMN, _lock, _read, _write, find_record, herdr, safe_key, state_dir
 from .start import notify as _notify
@@ -54,16 +55,6 @@ BUILDER_TIMEOUT_SECONDS = 8 * 60 * 60
 VERDICT_NAME = "factory-verdict.md"
 # The statuses of a factory run that still runs.
 ACTIVE = ("building", "reviewing", "fixing", "approving")
-LENS_FOCUS = {
-    "security": "Review this change for security problems only: injection, authentication and authorization, "
-    "secrets, unsafe file and shell use, and sandbox escapes.",
-    "ux": "Review this change for user experience problems only: flows, error messages, defaults, keyboard "
-    "and mouse use, and the documentation that the user reads.",
-    "ui": "Review this change for user interface and design problems only: layout, visual consistency with "
-    "the existing interface, the card's mockup attachments (`mockup-*.png`), and themes.",
-    "code": "Review this change for code problems only: bugs, missing tests, readability, and how well it "
-    "matches the style of the surrounding code.",
-}
 
 
 class FactoryError(HerdboardError):
@@ -357,7 +348,39 @@ def run_lenses(run: FactoryRun, state: dict) -> tuple[str, ...]:
     return tuple(chosen) if chosen else LENSES
 
 
-def run_round(store, ref, record, card, number: int) -> dict:
+def lens_request(
+    card,
+    record,
+    base: str,
+    folder: Path,
+    untracked: list[str],
+    files: list[dict],
+    lens: str,
+    history: str,
+    prompts: Prompts | None = None,
+) -> str:
+    """A lens reviewer's request: a card review with the lens's focus (the `lens/<lens>` section) in place of
+    the review focus. It takes the `review` extra directions. `prompts` None means the defaults."""
+    prompts = prompts or Prompts.defaults()
+    return request_text(
+        card,
+        record,
+        base,
+        folder,
+        untracked,
+        files,
+        browser=True,
+        focus=prompts.section(f"lens/{lens}"),
+        history=history,
+        prompts=prompts,
+    )
+
+
+def _prompts(store, config_file: Path | None, card, record) -> Prompts:
+    return for_card(store, config_file, card, record.get("checkout"))
+
+
+def run_round(store, ref, record, card, number: int, config_file: Path | None = None) -> dict:
     """Capture the change once and start one reviewer per lens. Returns the round: its folder and lenses."""
     state = record["factory"]
     folder = Path(state["folder"])
@@ -369,6 +392,7 @@ def run_round(store, ref, record, card, number: int) -> dict:
     lenses = run_lenses(run, state)
     files = attachments.listing(store.config, ref)
     history = history_text(folder, number - 1)
+    prompts = _prompts(store, config_file, card, record)
     reviewers, split_from, direction = [], record["pane_id"], "right"
     for lens in lenses:
         if (factory_state(ref) or {}).get("status") == "stopped":
@@ -378,9 +402,7 @@ def run_round(store, ref, record, card, number: int) -> dict:
         lens_folder.mkdir(parents=True, exist_ok=True)
         for name in ("branch.patch", "uncommitted.patch"):
             shutil.copyfile(round_folder / name, lens_folder / name)
-        request = request_text(
-            card, record, base, lens_folder, untracked, files, browser=True, focus=LENS_FOCUS[lens], history=history
-        )
+        request = lens_request(card, record, base, lens_folder, untracked, files, lens, history, prompts)
         try:
             pane = launch_reviewer(
                 worktree,
@@ -411,6 +433,7 @@ def run_round(store, ref, record, card, number: int) -> dict:
         reviewers.append({"lens": lens, "kind": kind, "model": model, "pane_id": pane})
         update(ref, folder, panes=[entry["pane_id"] for entry in reviewers if entry["pane_id"]])
         split_from, direction = pane, "down"
+    log_use(store, ref, prompts)
     if reviewers and not any(entry["pane_id"] for entry in reviewers):
         raise FactoryError(
             "No reviewer of round {} started: {}".format(number, " ".join(entry["error"] for entry in reviewers)),
@@ -511,10 +534,14 @@ def round_summary(number: int, rounds: int, result: dict) -> str:
     return text
 
 
-def builder_message(ref, round_folder: Path, command: str, evidence_dir: Path | None = None) -> str:
+def builder_message(
+    ref, round_folder: Path, command: str, evidence_dir: Path | None = None, prompts: Prompts | None = None
+) -> str:
     """The builder's prompt for one round. One line: Herdr rejects line breaks in agent arguments.
 
-    With `evidence_dir` (a run under the evidence policy), the builder checks the final commit again."""
+    With `evidence_dir` (a run under the evidence policy), the builder checks the final commit again. The
+    user's `factory-round` extra directions from `prompts` (None: the defaults) follow the answer rules."""
+    extra = (prompts or Prompts.defaults()).extra("factory-round")
     evidence = (
         "Then run every check of the plan's verification contract again on your final commit, and write "
         f"fresh evidence and {evidence_dir / verification.REPORT_NAME} as your brief says. "
@@ -529,6 +556,7 @@ def builder_message(ref, round_folder: Path, command: str, evidence_dir: Path | 
         f'{command} log {ref} "..." and do not change the code for it. '
         "A disagreement needs a reason that you can support: cite the code path, test or evidence file. "
         "Answer the questions too. "
+        f"{extra + ' ' if extra else ''}"
         f"Then write {round_folder / 'responses.md'} as one Markdown table: "
         "| Lens | # | Finding | Agree/Disagree | What you did |, one row for each finding. "
         "Name the evidence for each answer in What you did. "
@@ -578,13 +606,14 @@ def _wait_for_builder(record) -> None:
         raise FactoryError(f"Waiting for the card's agent failed: {result.stderr or result.stdout}", "delivery_failed")
 
 
-def send_to_builder(store, ref, record, round_folder: Path, config_file: Path | None) -> None:
+def send_to_builder(store, ref, record, round_folder: Path, config_file: Path | None, card=None) -> None:
     """Wait for the builder to be idle, then prompt it with the round. The card stays in its column.
 
     A run that stopped or that a restart replaced during the wait sends nothing."""
     _wait_for_builder(record)
     if _cancelled(None, ref, Path(record["factory"]["folder"])) is not None:
         return
+    prompts = _prompts(store, config_file, card, record)
     herdr(
         "agent",
         "prompt",
@@ -594,8 +623,10 @@ def send_to_builder(store, ref, record, round_folder: Path, config_file: Path | 
             round_folder,
             start_module.herdboard_command(config_file),
             evidence_dir(record["factory"]) if under_policy(record["factory"]) else None,
+            prompts=prompts,
         ),
     )
+    log_use(store, ref, prompts)
 
 
 def prompt_restarted_builder(ref, folder: Path, record, config_file: Path | None) -> None:
@@ -654,8 +685,14 @@ APPROVAL_EXAMPLE = """    {
     }"""
 
 
-def policy_request(card, record, folder: Path, approver_folder: Path, rounds: int) -> str:
-    """The approver's request for a run under the evidence policy: requirements and evidence, not code style."""
+def policy_request(
+    card, record, folder: Path, approver_folder: Path, rounds: int, prompts: Prompts | None = None
+) -> str:
+    """The approver's request for a run under the evidence policy: requirements and evidence, not code style.
+
+    The user's `approver` extra directions from `prompts` (None: the defaults) go before the result files."""
+    extra = (prompts or Prompts.defaults()).extra("approver")
+    extra_block = f"{extra}\n\n" if extra else ""
     round_lines = (
         "".join(
             f"- Round {number}: findings `{folder / f'round-{number}' / findings.NAME}`, "
@@ -691,7 +728,7 @@ A problem in `validation.md` makes the verdict changes needed. You cannot overru
 Check that the card's agent dealt with each finding of the review rounds.
 Do not change any file in the repository.
 {REVIEW_COMMAND_RULES}
-Write your result in two files.
+{extra_block}Write your result in two files.
 
 First write `{approver_folder / verification.APPROVAL_NAME}`. It holds your verdict, and herdboard reads only it:
 
@@ -826,7 +863,7 @@ def _capture_change(worktree: Path, base: str, folder: Path) -> None:
         write_change(folder, "", "")
 
 
-def run_approver(store, ref, record, card, writer=None) -> dict:
+def run_approver(store, ref, record, card, writer=None, config_file: Path | None = None) -> dict:
     """Start the approver, wait for its `approval.json`, and attach the verdict to the card. Returns the verdict.
 
     herdboard checks the evidence before and after the approver, and the verdict that the card gets is the
@@ -853,7 +890,8 @@ def run_approver(store, ref, record, card, writer=None) -> dict:
     if kind == "pi":
         model = start_module.agent_model(store.config, model)
         thinking = start_module.thinking_level(store.config, model, thinking)
-    request = policy_request(card, record, folder, approver_folder, state.get("round", 0))
+    prompts = _prompts(store, config_file, card, record)
+    request = policy_request(card, record, folder, approver_folder, state.get("round", 0), prompts=prompts)
     stopped = _cancelled(store, ref, folder)
     if stopped is not None:
         return stopped
@@ -873,6 +911,7 @@ def run_approver(store, ref, record, card, writer=None) -> dict:
         ref=ref,
     )
     update(ref, folder, status="approving", panes=[pane])
+    log_use(store, ref, prompts)
     approval = approver_folder / verification.APPROVAL_NAME
     # Only format problems get a repair prompt: the approver cannot fix stale evidence or a changed plan.
     watch = OutputWatch(
@@ -1125,7 +1164,7 @@ def _step(store, ref, folder: Path, record, card, config_file, writer) -> int | 
         if under_policy(state):
             # No code to review, but the plan's checks still need evidence and a verdict.
             activity.append(store, ref, "Factory: no change to review, approver next.", "herdboard")
-            return _approve(store, ref, folder, record, card, writer)
+            return _approve(store, ref, folder, record, card, writer, config_file)
         return _end(
             store, ref, folder, "stopped", f"Factory stopped: {pre_policy_message(ref)}", f"Factory of {ref} stopped"
         )
@@ -1150,9 +1189,9 @@ def _step(store, ref, folder: Path, record, card, config_file, writer) -> int | 
             reason = f"Factory: round {number} had no confirmed problems, approver next."
         if reason:
             activity.append(store, ref, reason, "herdboard")
-            return _approve(store, ref, folder, record, card, writer)
+            return _approve(store, ref, folder, record, card, writer, config_file)
     number += 1
-    review = run_round(store, ref, record, card, number)
+    review = run_round(store, ref, record, card, number, config_file)
     activity.append(
         store,
         ref,
@@ -1187,14 +1226,14 @@ def _step(store, ref, folder: Path, record, card, config_file, writer) -> int | 
             "herdboard",
         )
         found = find_record(ref)
-        return _approve(store, ref, folder, found[1] if found else record, card, writer)
+        return _approve(store, ref, folder, found[1] if found else record, card, writer, config_file)
     stopped = _cancelled(store, ref, folder)
     if stopped is not None:
         return _stopped(store, ref, folder, stopped)
     found = find_record(ref)
     record = found[1] if found else record
     update(ref, folder, status="fixing")
-    send_to_builder(store, ref, record, review["folder"], config_file)
+    send_to_builder(store, ref, record, review["folder"], config_file, card)
     return None
 
 
@@ -1205,10 +1244,10 @@ def _stopped(store, ref, folder: Path, result: dict) -> int:
     return 1
 
 
-def _approve(store, ref, folder: Path, record, card, writer) -> int:
+def _approve(store, ref, folder: Path, record, card, writer, config_file: Path | None = None) -> int:
     found = find_record(ref)
     record = found[1] if found else record
-    result = run_approver(store, ref, record, card, writer)
+    result = run_approver(store, ref, record, card, writer, config_file)
     if result["stopped"]:
         return _stopped(store, ref, folder, result)
     if "error" in result:

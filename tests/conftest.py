@@ -6,6 +6,7 @@ before any test runs: no test calls GitHub. A test of the check removes the vari
 """
 
 import os
+from pathlib import Path
 
 import pytest
 
@@ -36,3 +37,21 @@ def _pi_has_every_extension(request, monkeypatch):
     from herdboard import pi_extensions
 
     monkeypatch.setattr(pi_extensions, "pi_flags", lambda: frozenset(pi_extensions.EXTENSION_FLAGS))
+
+
+@pytest.fixture(autouse=True)
+def _no_global_prompts_of_the_user(monkeypatch):
+    """No test reads the user's own prompt overrides in `~/.config/herdboard/prompts/`.
+
+    Without `--config` or HERDBOARD_CONFIG, the global prompt folder is one that does not exist. A test
+    that names a config file gets the folder next to it."""
+    from herdboard import prompts
+
+    real = prompts.global_dir
+
+    def isolated(config_file=None):
+        if config_file is None and not os.environ.get("HERDBOARD_CONFIG"):
+            return Path("/nonexistent/herdboard-test-prompts")
+        return real(config_file)
+
+    monkeypatch.setattr(prompts, "global_dir", isolated)

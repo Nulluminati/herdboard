@@ -499,6 +499,18 @@ class MockupCliTests(CliTestCase):
         log = self.run_json("show", self.ref)["log"]
         self.assertEqual(log[-1]["message"], f"Mockup draft 1: {draft['path']}")
 
+    def test_the_instruction_takes_the_extra_directions_and_logs_them(self):
+        board = Path(self.run_json("show", self.ref)["card"]["path"]) / "prompts" / "mockup"
+        board.mkdir(parents=True)
+        (board / "extra.md").write_text("Use the dark theme.\n")
+        self.run_json("mockup", self.ref, "Sidebar layout", "--no-show")
+        instruction = self.codex.calls[0]["argv"][-1]
+        self.assertTrue(
+            instruction.endswith("\n\n## Extra directions from the user\n\nUse the dark theme.\n\nSidebar layout")
+        )
+        messages = [entry["message"] for entry in self.run_json("show", self.ref)["log"]]
+        self.assertEqual(messages.count("Prompt overrides: mockup/extra (board)"), 1)
+
     def test_no_show_shows_nothing(self):
         data = self.run_json("mockup", self.ref, "Sidebar layout", "--no-show", "--quality", "high")
         self.assertIsNone(data["shown"])

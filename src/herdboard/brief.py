@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .attachments import PLAN_NAME
 from .model import commit_type
+from .prompts import Prompts
 from .store import CardView
 
 # Longest sidebar token; Herdr's sidebar is narrow.
@@ -112,13 +113,16 @@ def brief_text(
     may_merge_prs: bool = False,
     factory: bool = False,
     evidence: dict | None = None,
+    prompts: Prompts | None = None,
 ) -> str:
     """A Markdown brief: the task, where to work, and how to keep the card current.
 
     Without a repository (`repoless`), the card folder is the whole workspace and its output
     goes in the card's attachments: herdboard deletes the folder at finish. With `may_merge_prs`
     (an automation that allows it), the agent may merge other pull requests that need no change.
+    The user's extra directions from `prompts` (None: the defaults) go before the card rules.
     """
+    prompts = prompts or Prompts.defaults()
     linear = card.source == "linear"
     ref = card.ref
     lines = [f"# {card.title}", ""]
@@ -227,6 +231,9 @@ def brief_text(
         do_not_edit = f"Do not edit the board files in `{card.path}`."
     else:
         do_not_edit = "Do not edit the board files by hand."
+    extra = prompts.extra("work")
+    if extra:
+        lines += [extra, ""]
     lines += [
         "## Keep the card up to date",
         "",

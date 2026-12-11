@@ -25,6 +25,7 @@ from pathlib import Path
 
 from . import start
 from .model import HerdboardError
+from .prompts import Prompts
 
 MAX_OPTIONS = 4
 MAX_IMAGES = 5
@@ -75,14 +76,20 @@ def _stamp() -> str:
     return datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
 
 
-def _instruction(prompt: str, quality: str, images) -> str:
+def _instruction(prompt: str, quality: str, images, prompts: Prompts | None = None) -> str:
+    """Codex's instruction. The user's `mockup` extra directions from `prompts` (None: the defaults) go
+    before the screen description."""
+    extra = (prompts or Prompts.defaults()).extra("mockup")
     lines = [
         "Generate exactly one image with your image generation tool: a UI mockup of the screen below.",
         f"Make it {quality} quality." if quality != "auto" else "Choose the image quality yourself.",
     ]
     if images:
         lines.append("Use the attached images: edit them, or follow their layout and style, as the description says.")
-    lines += ["Do not write or change any other file. Reply with only the path of the saved image.", "", prompt.strip()]
+    lines += ["Do not write or change any other file. Reply with only the path of the saved image.", ""]
+    if extra:
+        lines += [extra, ""]
+    lines.append(prompt.strip())
     return "\n".join(lines)
 
 
@@ -155,8 +162,17 @@ def _saved_image(events: list[dict]) -> tuple[Path | None, bool, str]:
     return None, False, "; ".join(unique) or (messages[-1].strip() if messages else "")
 
 
-def generate(config, ref: str, prompt: str, images=(), quality: str = "medium", stamp: str | None = None) -> Path:
-    """Run Codex for one image of `prompt` and return the draft's path."""
+def generate(
+    config,
+    ref: str,
+    prompt: str,
+    images=(),
+    quality: str = "medium",
+    stamp: str | None = None,
+    overrides: Prompts | None = None,
+) -> Path:
+    """Run Codex for one image of `prompt` and return the draft's path. `overrides` are the card's prompts,
+    for the user's extra directions; None means the defaults."""
     images = _check(prompt, images, quality)
     if shutil.which("codex") is None:
         raise MockupError(
@@ -184,7 +200,7 @@ def generate(config, ref: str, prompt: str, images=(), quality: str = "medium", 
     for image in images:
         argv += ["-i", str(image)]
     # `-i` takes every value after it, so `--` ends it before the instruction.
-    argv += ["--", _instruction(prompt, quality, images)]
+    argv += ["--", _instruction(prompt, quality, images, overrides)]
     try:
         # Without a closed stdin, Codex waits for more input.
         result = start.command(argv, timeout=CODEX_TIMEOUT_SECONDS, stdin=subprocess.DEVNULL)
@@ -216,9 +232,10 @@ def generate(config, ref: str, prompt: str, images=(), quality: str = "medium", 
     return draft
 
 
-def generate_all(config, ref: str, prompts, images=(), quality: str = "medium"):
+def generate_all(config, ref: str, prompts, images=(), quality: str = "medium", overrides: Prompts | None = None):
     """One draft per prompt, made at the same time. Returns the drafts and the errors, both in prompt
-    order, with None in the place of each failed draft and of each error that did not happen."""
+    order, with None in the place of each failed draft and of each error that did not happen. `overrides`
+    are the card's prompts, as `generate` takes them."""
     prompts = list(prompts)
     if not prompts or len(prompts) > MAX_OPTIONS:
         raise MockupError(f"Give one to {MAX_OPTIONS} prompts, one per option", "usage")
@@ -228,7 +245,7 @@ def generate_all(config, ref: str, prompts, images=(), quality: str = "medium"):
 
     def one(prompt):
         try:
-            return generate(config, ref, prompt, images, quality, stamp=stamp), None
+            return generate(config, ref, prompt, images, quality, stamp=stamp, overrides=overrides), None
         except MockupError as error:
             return None, str(error)
 

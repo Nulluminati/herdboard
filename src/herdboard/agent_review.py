@@ -20,6 +20,7 @@ from . import activity, attachments, findings, pi_extensions, sandbox
 from . import start as start_module
 from .config import AGENTS, THINKING_LEVELS, paired_model, thinking_levels
 from .model import HerdboardError
+from .prompts import Prompts, for_card, log_use
 from .review import Reviewer, ReviewError
 from .start import NEW_REPO, REPOLESS, _lock, _read, _write, find_record, herdr, safe_key, state_dir
 from .start import notify as _notify
@@ -221,10 +222,6 @@ You do not need to run a command or send a notification to deliver the findings.
 """
 
 
-# The review instruction of a card review. A factory lens replaces it with its own focus.
-DEFAULT_FOCUS = "Review this change for bugs, security problems and missing tests."
-
-
 def request_text(
     card,
     record,
@@ -235,9 +232,15 @@ def request_text(
     browser: bool = True,
     focus: str | None = None,
     history: str = "",
+    prompts: Prompts | None = None,
 ) -> str:
-    """The review request. `focus` replaces the default review instruction, and `history` (the earlier
-    rounds' findings and answers of a factory run) goes before the findings format."""
+    """The review request. `focus` replaces the review instruction (the `review/focus` section), as a
+    factory lens does, and `history` (the earlier rounds' findings and answers of a factory run) goes before
+    the findings format. The user's `review` extra directions from `prompts` (None: the defaults) go last
+    before the findings format."""
+    prompts = prompts or Prompts.defaults()
+    extra = prompts.extra("review")
+    extra_block = f"\n{extra}\n" if extra else ""
     untracked_list = "\n".join(f"- {path}" for path in untracked) or "- (none)"
     plan = next((entry for entry in files if entry["name"] == attachments.PLAN_NAME), None)
     others = [entry for entry in files if entry is not plan]
@@ -263,7 +266,7 @@ Card {record["ref"]}: {card.title if card is not None else record["ref"]}
 - New untracked files (read them from the repository):
 {untracked_list}
 
-{card_files}{focus or DEFAULT_FOCUS}
+{card_files}{focus if focus is not None else prompts.section("review/focus")}
 Check that it does what the card asks.
 Read the surrounding code in the repository when you need context.
 A confirmed problem names its path and line and the observable failure or the concrete code path that shows it.
@@ -272,11 +275,18 @@ Put a concern that you cannot prove under questions.
 When you cannot run a test or inspect a screen, say exactly what you could not check under limits.
 A limit is not a finding, and it is not a successful check.
 Do not change any file in the repository.
-{REVIEW_COMMAND_RULES}{BROWSER_INSTRUCTIONS if browser else ""}{history_block}
+{REVIEW_COMMAND_RULES}{BROWSER_INSTRUCTIONS if browser else ""}{history_block}{extra_block}
 {findings_format(folder)}"""
 
 
-def repoless_request_text(card, record, folder: Path, files: list[dict], browser: bool = True) -> str:
+def repoless_request_text(
+    card, record, folder: Path, files: list[dict], browser: bool = True, prompts: Prompts | None = None
+) -> str:
+    """The review request of a card without a repository: its attachments. `prompts` (None: the defaults)
+    gives the `review-repoless` focus and extra directions."""
+    prompts = prompts or Prompts.defaults()
+    extra = prompts.extra("review-repoless")
+    extra_block = f"\n{extra}\n" if extra else ""
     plan = next((entry for entry in files if entry["name"] == attachments.PLAN_NAME), None)
     others = [entry for entry in files if entry is not plan]
     plan_line = (
@@ -295,12 +305,12 @@ Card {record["ref"]}: {card.title if card is not None else record["ref"]}
 - Working folder: `{record["worktree_path"]}`
 - This card has no repository: there is no branch and no diff.
 - Attachments to review:
-{listing}{plan_line}Look for correctness, gaps, unsupported claims and missing steps.
+{listing}{plan_line}{prompts.section("review-repoless/focus")}
 Read the files in the working folder when you need context.
 Do not change any file.
 Put a concern that you cannot prove under questions.
 If you cannot inspect something, say so under limits.
-{REVIEW_COMMAND_RULES}{BROWSER_INSTRUCTIONS if browser else ""}
+{REVIEW_COMMAND_RULES}{BROWSER_INSTRUCTIONS if browser else ""}{extra_block}
 {findings_format(folder)}"""
 
 
@@ -389,11 +399,12 @@ class AgentReviewer(Reviewer):
                 folder = Path(
                     tempfile.mkdtemp(prefix=f"{safe_key(key)}-{time.strftime('%Y%m%d-%H%M%S')}-", dir=reviews)
                 )
+                prompts = for_card(self.store, self.config_file, card, record.get("checkout"))
                 if record.get("mode") == REPOLESS:
-                    request = repoless_request_text(card, record, folder, files, browser=True)
+                    request = repoless_request_text(card, record, folder, files, browser=True, prompts=prompts)
                 else:
                     write_change(folder, branch_diff, uncommitted)
-                    request = request_text(card, record, base, folder, untracked, files, browser=True)
+                    request = request_text(card, record, base, folder, untracked, files, browser=True, prompts=prompts)
             except OSError as error:
                 raise ReviewError(f"{reviews}: cannot write the review request: {error}", "io") from error
             pane = launch_reviewer(
@@ -422,6 +433,7 @@ class AgentReviewer(Reviewer):
             persist()
             # The worker reads the review from here: the start record is gone once the card is finished.
             (folder / "review.json").write_text(json.dumps(record["agent_review"]), encoding="utf-8")
+        log_use(self.store, ref, prompts)
         activity.append(self.store, ref, f"Agent review started: {kind}{f' ({model})' if model else ''}.", "herdboard")
         config = ["--config", str(self.config_file)] if self.config_file else []
         try:

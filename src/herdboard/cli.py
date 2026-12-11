@@ -45,6 +45,7 @@ from .migrate_convert import convert
 from .model import HerdboardError, IoError, NotFoundError
 from .plan import Planner
 from .promote import Promoter
+from .prompts import Prompts, for_card, log_use
 from .review import Reviewer
 from .start import Starter, _main_checkout, find_record, register_checkout
 from .store import CardView, Store
@@ -1047,6 +1048,15 @@ def _cmd_attach(ctx: _Context) -> dict:
     return {"ref": ref, "attachment": added, "notice": notice}
 
 
+def _card_prompts(ctx: _Context, ref: str) -> Prompts:
+    """The prompts of card `ref`: its board's for a todo, the board of its repository for a started Linear
+    issue, else the global ones."""
+    card = None if LINEAR_REF.match(ref) else ctx.store.show(ref)
+    found = find_record(ref)
+    checkout = found[1].get("checkout") if found else None
+    return for_card(ctx.store, config_path(ctx.args.config), card, checkout)
+
+
 def _cmd_mockup(ctx: _Context) -> dict:
     args = ctx.args
     if len(args.prompt) > mockup.MAX_OPTIONS:
@@ -1056,7 +1066,9 @@ def _cmd_mockup(ctx: _Context) -> dict:
     else:
         ref = ctx.store.ensure_id(args.ref).ref
     images = [image if image.is_absolute() else ctx.directory / image for image in args.image]
-    drafts, errors = mockup.generate_all(ctx.config, ref, args.prompt, images, args.quality)
+    overrides = _card_prompts(ctx, ref)
+    drafts, errors = mockup.generate_all(ctx.config, ref, args.prompt, images, args.quality, overrides)
+    log_use(ctx.store, ref, overrides)
     made = [
         {"option": number, "prompt": prompt, "path": str(draft)}
         for number, (prompt, draft) in enumerate(zip(args.prompt, drafts, strict=False), 1)
@@ -1644,7 +1656,8 @@ def _cmd_pr_review(ctx: _Context) -> dict:
         )
     )
     checkout, repo = _pr_target(ctx)
-    return pr_reviews.request(checkout, repo, args.number, kind, model, thinking)
+    prompts = pr_reviews.prompts_for_repo(ctx.store, config_path(args.config), repo)
+    return pr_reviews.request(checkout, repo, args.number, kind, model, thinking, prompts=prompts)
 
 
 def _cmd_pr_review_wait(ctx: _Context) -> dict:
