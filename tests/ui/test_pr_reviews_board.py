@@ -16,6 +16,7 @@ from herdboard.board import (
     ClaudeModelScreen,
     ConfirmScreen,
     HerdboardApp,
+    HooksScreen,
     ModelScreen,
     PullRequestDetailScreen,
     PullRequestRow,
@@ -126,6 +127,9 @@ class PullRequestBoardTests(PilotTestCase):
             await pilot.press("G")
             await pilot.pause()
             self.assertIsInstance(app.screen, AutomationsScreen)
+            await pilot.press("G")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, HooksScreen)
             await pilot.press("G")
             await pilot.pause()
             self.assertIs(app.screen, app.screen_stack[0])

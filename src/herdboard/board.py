@@ -38,6 +38,8 @@ from textual.widgets import (
     Label,
     Markdown,
     OptionList,
+    RadioButton,
+    RadioSet,
     Select,
     Static,
     TabbedContent,
@@ -53,6 +55,7 @@ from . import (
     automations,
     factory,
     git_changes,
+    hooks,
     notices,
     pr_reviews,
     updates,
@@ -110,6 +113,9 @@ AUTOMATIONS_SCREEN = "automations"
 AUTOMATION_GROUP = "automations"
 # How often the Automations tab reads the run state again, for runs that the timer started.
 AUTOMATION_SECONDS = 30.0
+HOOKS_SCREEN = "hooks"
+# How often the Hooks tab reads the last runs again, for runs that ended in the background.
+HOOK_SECONDS = 30.0
 # How often the pull request list reads GitHub again, the same as the PR state check of the board.
 PR_SECONDS = 60.0
 # Each pull request state: its Nerd Font icon, its plain icon, and its style. The prefix names where
@@ -199,7 +205,7 @@ HELP_SECTIONS = [
             ("u", "remove the pin of a pinned Linear issue"),
             ("c", "config: display styles, board merge mode, linked Linear projects and pinned issues (ctrl+s saves)"),
             ("r", "reload, and fetch Linear again"),
-            ("G", "go to the next tab: Board, Pull requests, Automations; a click on a tab opens it"),
+            ("G", "go to the next tab: Board, Pull requests, Automations, Hooks; a click on a tab opens it"),
         ],
     ),
     (
@@ -293,6 +299,23 @@ HELP_SECTIONS = [
             ("x", "remove the automation, after you confirm; its cards stay"),
             ("r", "read the automations again"),
             ("v", "show this repo's automations, or all of them"),
+            ("escape", "go back to the board"),
+            ("G", "go to the Hooks tab"),
+        ],
+    ),
+    (
+        "Hooks",
+        [
+            ("up, k", "previous hook"),
+            ("down, j", "next hook"),
+            ("enter", "its details, last run and output file"),
+            ("a", "add a hook: an event, its filters, and a command, a notification or an automation"),
+            ("e", "edit the hook"),
+            ("space", "switch the hook on or off"),
+            ("t", "test: fire the hook once for a card, on or off, whatever its filters"),
+            ("x", "remove the hook, after you confirm"),
+            ("r", "read the hooks and their last runs again"),
+            ("v", "show this repo's hooks and the hooks of every board, or all of them"),
             ("escape, G", "go back to the board"),
         ],
     ),
@@ -309,7 +332,7 @@ HELP_SECTIONS = [
     (
         "Everywhere",
         [
-            ("?", "this help, on the board, on the pull request list and on the automations list"),
+            ("?", "this help, on the board and on the pull request, automations and hooks lists"),
             ("escape", "close a screen or cancel input"),
             ("q", "quit"),
         ],
@@ -3021,10 +3044,16 @@ class ConfigScreen(ModalBase):
 
 
 # The tabs under the header: (tab, label). G goes to the next tab, and from the last to the first.
-TABS = [("board", "Board"), ("prs", "Pull requests"), ("automations", "Automations")]
+TABS = [("board", "Board"), ("prs", "Pull requests"), ("automations", "Automations"), ("hooks", "Hooks")]
 TAB_KEY = "G"
 # Each tab's icon: its Nerd Font icon and its plain icon.
-TAB_ICONS = {"board": ("\uf0db", "▦"), "prs": ("\uf407", "⑂"), "automations": ("\uf017", "↻")}
+TAB_ICONS = {
+    "board": ("\uf0db", "▦"),
+    "prs": ("\uf407", "⑂"),
+    "automations": ("\uf017", "↻"),
+    # A wrench: a hook runs a tool. The plain flag is one cell wide in every terminal.
+    "hooks": ("\uf0ad", "⚑"),
+}
 # The actions that the tabs show, so the key list leaves them out.
 TAB_ACTIONS = {"pull_requests", "next_tab"}
 
@@ -3083,7 +3112,7 @@ TAB_CHROME = 4
 
 
 class TabBar(Vertical):
-    """The row under the header: the Board, Pull requests and Automations tabs, each with its
+    """The row under the header: the Board, Pull requests, Automations and Hooks tabs, each with its
     icon, and the open pull request count once the list has read it. A click on another tab switches to it.
 
     The switch key's hint stands on the bar outside the tabs: at the right end of the tab row, or in
@@ -4651,7 +4680,7 @@ class AutomationsScreen(Screen):
 
     BINDINGS = [
         Binding("escape", "back", "Back"),
-        Binding("G", "next_tab", "Board", show=False),
+        Binding("G", "next_tab", "Hooks", show=False),
         Binding("enter", "detail", "Details"),
         Binding("a", "add", "Add"),
         Binding("e", "edit", "Edit"),
@@ -4844,7 +4873,7 @@ class AutomationsScreen(Screen):
         self.app.show_tab("board")
 
     def action_next_tab(self) -> None:
-        self.app.show_tab("board")
+        self.app.show_tab("hooks")
 
     def action_toggle_scope(self) -> None:
         """List every automation, or this repository's board's automations again."""
@@ -5065,6 +5094,568 @@ class AutomationsScreen(Screen):
                 self.app.push_screen(screen, lambda choice: choice and plan(agent, *choice))
 
         self.app.push_screen(AgentScreen("Choose the planner"), chosen_agent)
+
+
+class HookTestScreen(ModalBase):
+    """Ask for the card that a hook test fires for. Returns the card ID, or None."""
+
+    AUTO_FOCUS = "#hook-test-card"
+
+    def __init__(self, hook_id: str, name: str, ref: str = ""):
+        super().__init__()
+        self.hook_id, self.hook_name, self.ref = hook_id, name, ref
+
+    def compose(self) -> ComposeResult:
+        with self.dialog("enter: test · escape: cancel", classes="dialog"):
+            yield Label(f"Test hook {self.hook_id}: {self.hook_name}")
+            yield Input(value=self.ref, placeholder="card ID, such as t5hs", id="hook-test-card")
+            yield Label(
+                "The hook runs once for the card, whether it is on and its filters match or not. "
+                "The result goes to the card's log.",
+                classes="dim",
+            )
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        event.stop()
+        self.dismiss(event.value.strip() or None)
+
+
+# The variables that the form names for a run hook's command.
+HOOK_VARIABLES_HELP = (
+    "Variables: HERDBOARD_CARD, HERDBOARD_BOARD, HERDBOARD_COLUMN, HERDBOARD_CHECKOUT, HERDBOARD_WORKTREE, "
+    "HERDBOARD_BRANCH, HERDBOARD_BASE, HERDBOARD_PR_URL, HERDBOARD_VERDICT, HERDBOARD_EVENT_JSON"
+)
+HOOK_ACTION_LABELS = {"run": "run command", "notify": "notify", "automation": "automation"}
+
+
+class HookFormScreen(ModalBase):
+    """The fields of a hook. ctrl+s saves; `save` raises HerdboardError for bad input, which the form shows.
+    The fields that the event or the action does not use are off."""
+
+    BINDINGS = [Binding("ctrl+s", "save", "Save")]
+    AUTO_FOCUS = "#hook-name"
+
+    def __init__(
+        self,
+        heading: str,
+        boards: list[str],
+        columns: list[str],
+        automation_titles: dict[str, str],
+        save: Callable[[dict], None],
+        item: hooks.Hook | None = None,
+        default_board: str | None = None,
+    ):
+        super().__init__()
+        self.heading = heading
+        self.item = item
+        self.default_board = default_board
+        # The hook's own board, column and automation stay choices, so an edit keeps them.
+        self.boards = boards + ([item.board] if item and item.board and item.board not in boards else [])
+        self.columns = columns + ([item.to] if item and item.to and item.to not in columns else [])
+        self.automation_titles = dict(automation_titles)
+        if item and item.automation and item.automation not in self.automation_titles:
+            self.automation_titles[item.automation] = "(missing)"
+        self.save = save
+
+    def compose(self) -> ComposeResult:
+        item = self.item
+        titled = CardFormScreen._titled
+        error = Static("", id="hook-error", classes="error")
+        error.plain = ""
+        event = item.event if item else hooks.EVENTS[0]
+        action = item.action if item else "run"
+        board = item.board if item else self.default_board
+        dialog = self.dialog(
+            "ctrl+s: save · tab: next field · escape: cancel",
+            scroll=True,
+            classes="dialog card-form hook-form",
+            can_focus=False,
+        )
+        # In the border, so the heading stays in view while the form scrolls to a field.
+        dialog.border_title = self.heading
+        with dialog:
+            yield titled(
+                Input(
+                    value=item.name if item else "",
+                    placeholder="What the hook does",
+                    id="hook-name",
+                    select_on_focus=False,
+                ),
+                "Name",
+            )
+            with Horizontal(classes="form-row"):
+                yield titled(
+                    Select([(name, name) for name in hooks.EVENTS], allow_blank=False, value=event, id="hook-event"),
+                    "Event",
+                )
+                yield titled(
+                    Select(
+                        [(name, name) for name in self.columns],
+                        prompt="any",
+                        value=item.to if item and item.to else Select.NULL,
+                        disabled=event != "card.moved",
+                        id="hook-to",
+                    ),
+                    "To column",
+                )
+            yield titled(
+                Select(
+                    [(name, name) for name in self.boards],
+                    prompt="all boards",
+                    value=board if board in self.boards else Select.NULL,
+                    id="hook-board",
+                ),
+                "Board",
+            )
+            with RadioSet(id="hook-action") as radio:
+                radio.border_title = "Action"
+                for name in hooks.ACTIONS:
+                    yield RadioButton(HOOK_ACTION_LABELS[name], value=name == action, name=name)
+            yield titled(
+                TextArea(
+                    item.command or "" if item else "",
+                    id="hook-command",
+                    placeholder='git -C "$HERDBOARD_CHECKOUT" push origin "$HERDBOARD_BASE"',
+                    disabled=action != "run",
+                ),
+                "Command",
+            )
+            yield titled(
+                Input(
+                    value=str(item.timeout if item else hooks.DEFAULT_TIMEOUT),
+                    id="hook-timeout",
+                    disabled=action != "run",
+                    select_on_focus=False,
+                ),
+                "Timeout (seconds)",
+            )
+            yield titled(
+                Select(
+                    [(f"{key} {title}", key) for key, title in self.automation_titles.items()],
+                    prompt="choose an automation",
+                    value=item.automation if item and item.automation else Select.NULL,
+                    disabled=action != "automation",
+                    id="hook-automation",
+                ),
+                "Automation",
+            )
+            yield Checkbox("On", value=item.enabled if item else True, id="hook-enabled")
+            yield error
+            yield Label(HOOK_VARIABLES_HELP, id="hook-variables", classes="dim")
+
+    def action_choice(self) -> str:
+        pressed = self.query_one("#hook-action", RadioSet).pressed_button
+        return pressed.name if pressed is not None and pressed.name else "run"
+
+    def values(self) -> dict:
+        """The hook's fields. Raises HookError for a timeout that is not a number."""
+
+        def choice(name: str) -> str | None:
+            select = self.query_one(f"#hook-{name}", Select)
+            return None if select.is_blank() else str(select.value)
+
+        event = str(self.query_one("#hook-event", Select).value)
+        action = self.action_choice()
+        timeout = self.item.timeout if self.item else hooks.DEFAULT_TIMEOUT
+        if action == "run":
+            text = self.query_one("#hook-timeout", Input).value.strip()
+            try:
+                timeout = int(text)
+            except ValueError:
+                raise hooks.HookError(f"The timeout must be a number of seconds, not {text!r}") from None
+        return {
+            "name": self.query_one("#hook-name", Input).value,
+            "event": event,
+            "to": choice("to") if event == "card.moved" else None,
+            "board": choice("board"),
+            "action": action,
+            "command": self.query_one("#hook-command", TextArea).text.strip() if action == "run" else None,
+            "timeout": timeout,
+            "automation": choice("automation") if action == "automation" else None,
+            "enabled": self.query_one("#hook-enabled", Checkbox).value,
+        }
+
+    def update_fields(self) -> None:
+        """Turn on only the fields that the event and the action use."""
+        event = self.query_one("#hook-event", Select).value
+        action = self.action_choice()
+        self.query_one("#hook-to", Select).disabled = event != "card.moved"
+        self.query_one("#hook-command", TextArea).disabled = action != "run"
+        self.query_one("#hook-timeout", Input).disabled = action != "run"
+        self.query_one("#hook-automation", Select).disabled = action != "automation"
+
+    def on_select_changed(self, event: Select.Changed) -> None:
+        if event.select.id == "hook-event":
+            event.stop()
+            self.update_fields()
+
+    def on_radio_set_changed(self, event: RadioSet.Changed) -> None:
+        event.stop()
+        self.update_fields()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        event.stop()
+        self.action_save()
+
+    def error_text(self) -> str:
+        return self.query_one("#hook-error", Static).plain
+
+    def show_error(self, message: str) -> None:
+        error = self.query_one("#hook-error", Static)
+        error.plain = message
+        error.update(Text(message))
+
+    def action_save(self) -> None:
+        try:
+            self.save(self.values())
+        except HerdboardError as error:
+            self.show_error(str(error))
+            return
+        self.dismiss(True)
+
+
+def _hook_last_run(entry: dict) -> Text:
+    """The last run: its time, card and result. A failure is red, a command that exited 0 green."""
+    if not entry["last_run"]:
+        return Text("-")
+    text = Text(" ".join(filter(None, (_short_time(entry["last_run"])[5:], entry["last_card"]))) + " ")
+    result = entry["last_result"] or ""
+    style = "red" if entry["last_ok"] is False else "green" if result.startswith("exit ") else ""
+    text.append(result, style=style)
+    return text
+
+
+class HookDetailScreen(ModalBase):
+    """A hook in full: its fields, its last run and where its output goes."""
+
+    BINDINGS = [Binding("e", "edit", "Edit")]
+
+    def __init__(self, entry: dict, titles: dict[str, str]):
+        super().__init__()
+        self.entry = entry
+        self.titles = titles
+
+    def facts(self) -> list[tuple[str, str]]:
+        entry = self.entry
+        facts = [
+            ("ID", entry["id"]),
+            ("State", "on" if entry["enabled"] else "off"),
+            ("Event", hooks.event_text(entry)),
+            ("Board", entry["board"] or "all boards"),
+            ("Action", hooks.action_text(entry, self.titles)),
+        ]
+        if entry["action"] == "run":
+            facts += [
+                ("Timeout", f"{entry['timeout']} s"),
+                ("Output", str(hooks.output_path(entry["id"]))),
+            ]
+        facts += [
+            ("Last run", " ".join(filter(None, (_short_time(entry["last_run"]), entry["last_card"]))) or "-"),
+            ("Last result", entry["last_result"] or "-"),
+        ]
+        return facts
+
+    def text(self) -> str:
+        return "\n".join(f"{name}: {value}" for name, value in self.facts())
+
+    def compose(self) -> ComposeResult:
+        meta = Text()
+        for number, (name, value) in enumerate(self.facts()):
+            if number:
+                meta.append("\n")
+            meta.append(f"{name}: ", style="bold")
+            meta.append(value)
+        with self.dialog("e: edit · escape: close", scroll=True, classes="dialog detail", can_focus=False):
+            yield RichStatic(Text(self.entry["name"], style="bold"), id="detail-title")
+            yield RichStatic(meta, id="detail-meta")
+
+    def action_edit(self) -> None:
+        self.dismiss("edit")
+
+
+class HooksScreen(Screen):
+    """The hooks: each runs a command, shows a notification or runs an automation when a board event happens."""
+
+    BINDINGS = [
+        Binding("escape", "back", "Back"),
+        Binding("G", "next_tab", "Board", show=False),
+        # A priority key: the table's own enter would hide it from the key bar.
+        Binding("enter", "detail", "Details", priority=True),
+        Binding("a", "add", "Add"),
+        Binding("e", "edit", "Edit"),
+        Binding("space", "toggle", "On/off"),
+        Binding("t", "test", "Test"),
+        Binding("x", "remove", "Remove"),
+        Binding("r", "load", "Reload"),
+        Binding("v", "toggle_scope", "All"),
+        Binding("down,j", "cursor(1)", "Next", show=False),
+        Binding("up,k", "cursor(-1)", "Previous", show=False),
+        Binding("question_mark", "help", "Help"),
+    ]
+
+    COLUMNS = ("●", "ID", "Name", "Event", "Board", "Action", "Last run")
+
+    def __init__(self):
+        super().__init__()
+        # The hooks that the tab shows: this repository's board's and every board's, or all with `show_all`.
+        self.entries: list[dict] = []
+        self.all_entries: list[dict] = []
+        self.show_all = False
+        # Each automation's title by ID, for the Action column.
+        self.titles: dict[str, str] = {}
+
+    def compose(self) -> ComposeResult:
+        yield HeaderBar("Hooks", self.app.view)
+        yield TabBar("hooks")
+        yield Static("", id="hook-status")
+        table = DataTable(id="hook-list", cursor_type="row", zebra_stripes=False)
+        table.add_columns(*self.COLUMNS)
+        yield table
+        with Vertical(classes="bottom-dock"):
+            yield KeyBar()
+
+    def on_mount(self) -> None:
+        self.action_load()
+        # A runner records its last run while the tab is open.
+        self.timer = self.set_interval(HOOK_SECONDS, self.action_load)
+        self.query_one("#hook-list", DataTable).focus()
+
+    def on_screen_suspend(self) -> None:
+        self.timer.pause()
+
+    def on_screen_resume(self) -> None:
+        self.timer.resume()
+        self.action_load()
+
+    @property
+    def store(self) -> Store:
+        return self.app.store
+
+    def rows(self) -> list[tuple[str, ...]]:
+        """Each row's cells as plain text, for tests."""
+        table = self.query_one("#hook-list", DataTable)
+        return [
+            tuple(str(cell.plain if isinstance(cell, Text) else cell) for cell in table.get_row_at(index))
+            for index in range(table.row_count)
+        ]
+
+    def status_text(self) -> str:
+        return self.query_one("#hook-status", Static).plain
+
+    def current(self) -> dict | None:
+        index = self.query_one("#hook-list", DataTable).cursor_row
+        return self.entries[index] if self.entries and 0 <= index < len(self.entries) else None
+
+    def key_applies(self, action: str) -> bool:
+        """False for a key that has nothing to act on: the key bar dims it."""
+        if action in ("detail", "edit", "toggle", "test", "remove"):
+            return self.current() is not None
+        if action == "toggle_scope":
+            return self.repo_name() is not None
+        return True
+
+    def repo_name(self) -> str | None:
+        board = self.app.repo_board
+        return self.store.board_name(board) if board is not None else None
+
+    def _row(self, entry: dict) -> list[Text]:
+        style = "" if entry["enabled"] else "dim"
+        dot = Text("●", style="green") if entry["enabled"] else Text("○", style="dim")
+        return [
+            dot,
+            Text(entry["id"], style=style),
+            Text(entry["name"], style=style),
+            Text(hooks.event_text(entry), style=style),
+            Text(entry["board"] or "all boards", style=style),
+            Text(hooks.action_text(entry, self.titles), style=style),
+            _hook_last_run(entry),
+        ]
+
+    def action_load(self) -> None:
+        try:
+            everything = hooks.listing(self.store)
+        except HerdboardError as error:
+            self._status(f"Cannot read the hooks: {error}")
+            return
+        try:
+            self.titles = {item.id: item.title for item in automations.load(self.store.config)}
+        except HerdboardError:
+            self.titles = {}
+        selected = self.current()
+        self.all_entries = everything
+        repo = self.repo_name()
+        shown = (
+            [entry for entry in everything if entry["board"] in (None, repo)]
+            if repo is not None and not self.show_all
+            else everything
+        )
+        self.entries = shown
+        table = self.query_one("#hook-list", DataTable)
+        table.clear()
+        for entry in shown:
+            table.add_row(*self._row(entry), key=entry["id"])
+        ids = [entry["id"] for entry in shown]
+        if selected and selected["id"] in ids:
+            table.move_cursor(row=ids.index(selected["id"]))
+        self._status(self._summary_text(repo))
+        self.refresh_bindings()
+
+    def _summary_text(self, repo: str | None) -> str:
+        total = len(self.all_entries)
+        if not total:
+            return "No hooks. a adds one: a command, a notification or an automation that a board event runs."
+        off = sum(not entry["enabled"] for entry in self.entries)
+        off_text = f", {off} off" if off else ""
+        noun = "hook" if total == 1 else "hooks"
+        if repo is None:
+            return f"{total} {noun}{off_text}"
+        if self.show_all:
+            return f"{total} {noun}{off_text} · all · v: this repo"
+        if not self.entries:
+            return "None for this repo · v: all · a: add"
+        return f"{len(self.entries)} of {total} {noun}{off_text} · this repo · v: all"
+
+    def _status(self, text: str) -> None:
+        status = self.query_one("#hook-status", Static)
+        status.plain = text
+        status.update(Text(text))
+
+    def action_cursor(self, step: int) -> None:
+        table = self.query_one("#hook-list", DataTable)
+        if self.entries:
+            table.move_cursor(row=max(0, min(len(self.entries) - 1, table.cursor_row + step)))
+
+    def action_back(self) -> None:
+        self.app.show_tab("board")
+
+    def action_next_tab(self) -> None:
+        self.app.show_tab("board")
+
+    def action_toggle_scope(self) -> None:
+        if self.repo_name() is None:
+            return
+        self.show_all = not self.show_all
+        self.action_load()
+
+    def action_help(self) -> None:
+        self.app.push_screen(HelpScreen())
+
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        event.stop()
+        self.action_detail()
+
+    def action_detail(self) -> None:
+        entry = self.current()
+        if entry is None:
+            return
+        self.app.push_screen(
+            HookDetailScreen(entry, self.titles), lambda answer: answer == "edit" and self.action_edit()
+        )
+
+    def _boards(self) -> list[str]:
+        names = ["inbox"]
+        for path in self.store.board_paths():
+            name = self.store.board_name(path)
+            if name not in names:
+                names.append(name)
+        return names
+
+    def _columns(self) -> list[str]:
+        """The column names of every board, for the To column choice."""
+        names = list(self.store.config.columns)
+        for path in self.store.board_paths():
+            try:
+                snapshot = self.store.snapshot(path)
+            except HerdboardError:
+                continue
+            names += [column.title for column in snapshot.columns if column.title not in names]
+        return names
+
+    def _form(self, heading: str, save: Callable[[dict], None], item: hooks.Hook | None = None) -> HookFormScreen:
+        repo = self.repo_name()
+        return HookFormScreen(
+            heading,
+            self._boards(),
+            self._columns(),
+            self.titles,
+            save,
+            item=item,
+            default_board=repo if repo is not None and not self.show_all else None,
+        )
+
+    def action_add(self) -> None:
+        def save(values: dict) -> None:
+            hooks.add(self.store, **values)
+
+        self.app.push_screen(self._form("Add a hook", save), lambda saved: saved and self.action_load())
+
+    def action_edit(self) -> None:
+        entry = self.current()
+        if entry is None:
+            return
+        try:
+            item = hooks.get(self.store.config, entry["id"])
+        except HerdboardError as error:
+            self.app.notify(str(error), severity="error")
+            return
+
+        def save(values: dict) -> None:
+            hooks.edit(self.store, item.id, **values)
+
+        self.app.push_screen(self._form(f"Edit hook {item.id}", save, item), lambda saved: saved and self.action_load())
+
+    def action_toggle(self) -> None:
+        entry = self.current()
+        if entry is None:
+            return
+        try:
+            changed = hooks.set_enabled(self.store, entry["id"], not entry["enabled"])
+        except HerdboardError as error:
+            self.app.notify(str(error), severity="error")
+            return
+        self.app.notify(f"{changed.id} {'on' if changed.enabled else 'off'}")
+        self.action_load()
+
+    def action_test(self) -> None:
+        entry = self.current()
+        if entry is None:
+            return
+        card = self.app.current_card()
+
+        def answered(ref: str | None) -> None:
+            if not ref:
+                return
+            try:
+                result = hooks.test(self.store, entry["id"], ref)
+            except HerdboardError as error:
+                self.app.notify(f"Cannot test {entry['id']} for {ref}: {error}", severity="error")
+                return
+            self.app.notify(
+                f"{entry['id']}: fired {result['event']['event']} for {result['card']}. "
+                "The result goes to the card's log."
+            )
+
+        self.app.push_screen(HookTestScreen(entry["id"], entry["name"], card.ref if card else ""), answered)
+
+    def action_remove(self) -> None:
+        entry = self.current()
+        if entry is None:
+            return
+
+        def answered(answer: bool | None) -> None:
+            if not answer:
+                return
+            try:
+                hooks.remove(self.store, entry["id"])
+            except HerdboardError as error:
+                self.app.notify(str(error), severity="error")
+                return
+            self.app.notify(f"Removed {entry['id']}")
+            self.action_load()
+
+        self.app.push_screen(
+            ConfirmScreen(f"Remove hook {entry['id']}: {entry['name']}?", "Its output file stays."), answered
+        )
 
 
 # The column colors in turn, as (color, ANSI color), and the completed column's green.
@@ -5300,6 +5891,21 @@ class HerdboardApp(App):
     #pr-list { height: 1fr; scrollbar-size-vertical: 1; }
     #automation-status { height: 1; padding: 0 1; color: $text-muted; }
     #automation-list { height: 1fr; scrollbar-size-vertical: 1; }
+    #hook-status { height: 1; padding: 0 1; color: $text-muted; }
+    #hook-list { height: 1fr; scrollbar-size-vertical: 1; }
+    .hook-form { width: 110; max-width: 95%; scrollbar-size-vertical: 1; }
+    .hook-form Select { border: round $surface-lighten-2; height: auto; }
+    .hook-form Select > SelectCurrent { border: none; }
+    .hook-form Select:focus-within { border: round $primary; }
+    .hook-form Select:disabled > SelectCurrent, .hook-form Input:disabled, .hook-form TextArea:disabled {
+        text-opacity: 40%;
+    }
+    #hook-event, #hook-to { width: 1fr; }
+    #hook-action { width: 100%; layout: horizontal; border: round $surface-lighten-2; }
+    #hook-action:focus-within { border: round $primary; }
+    #hook-command { height: 5; }
+    #hook-timeout { width: 24; }
+    #hook-enabled { width: 100%; border: none; padding: 0 1; }
     #automation-merge, #automation-factory { width: 100%; border: none; padding: 0 1; }
     .pr-row { height: auto; padding: 0 1; }
     """
@@ -5909,7 +6515,8 @@ class HerdboardApp(App):
         # Modal screens handle their own keys: the board's own key actions stop
         # behind a dialog. Textual's actions, such as tab to the next field, stay.
         # The other tabs are full screens with their own keys, so the board's stop there too.
-        if isinstance(self.screen, (ModalScreen, PullRequestsScreen, AutomationsScreen)) and action in BOARD_ACTIONS:
+        tab_screens = (ModalScreen, PullRequestsScreen, AutomationsScreen, HooksScreen)
+        if isinstance(self.screen, tab_screens) and action in BOARD_ACTIONS:
             return False
         return True
 
@@ -7304,6 +7911,8 @@ class HerdboardApp(App):
             return "prs"
         if isinstance(self.screen, AutomationsScreen):
             return "automations"
+        if isinstance(self.screen, HooksScreen):
+            return "hooks"
         return "board"
 
     def show_tab(self, tab: str) -> None:
@@ -7323,6 +7932,10 @@ class HerdboardApp(App):
             name = AUTOMATIONS_SCREEN
             if not self.is_screen_installed(AUTOMATIONS_SCREEN):
                 self.install_screen(AutomationsScreen(), name=AUTOMATIONS_SCREEN)
+        elif tab == "hooks":
+            name = HOOKS_SCREEN
+            if not self.is_screen_installed(HOOKS_SCREEN):
+                self.install_screen(HooksScreen(), name=HOOKS_SCREEN)
         else:
             return
         if current == "board":

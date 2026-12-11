@@ -93,6 +93,7 @@ Press `?` on the board for every key.
 | [Agent permissions](docs/agent-permissions.md) | What each agent role may do, and the reviewer sandbox |
 | [Pull request reviews](docs/pull-request-reviews.md) | Have an agent review an open GitHub pull request in Hunk |
 | [Automations](docs/automations.md) | Cards that an agent starts on a schedule |
+| [Hooks](docs/hooks.md) | Run a command, a notification or an automation when a card moves, merges or finishes |
 | [Linear](docs/linear.md) | The API key, linked projects, pinned issues, states and `promote` |
 | [Commands](docs/commands.md) | Every `herdboard` command, `migrate` and `doctor` |
 | [Configuration](docs/configuration.md) | `config.toml`, the configuration dialog, thinking levels and icons |

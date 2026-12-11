@@ -31,7 +31,7 @@ class TabBarTests(TabTestCase):
             await self.settle(app, pilot)
             bar = self.bar(app)
             self.assertEqual(bar.active, "board")
-            self.assertEqual(bar.tab_labels(), ["▦ Board", "⑂ Pull requests", "↻ Automations"])
+            self.assertEqual(bar.tab_labels(), ["▦ Board", "⑂ Pull requests", "↻ Automations", "⚑ Hooks"])
             self.assertIn("G", bar.query_one("#tab-next").plain)
             keys = " ".join(self.keys(app).keys_text().plain.split())
             for part in ("a Add", "/ Filter", "s Start", "? Help", "q Quit"):
@@ -48,7 +48,7 @@ class TabBarTests(TabTestCase):
         app = self.app()
         async with app.run_test(size=(160, 30)) as pilot:
             await self.settle(app, pilot)
-            for tab in ("prs", "automations", "board"):
+            for tab in ("prs", "automations", "hooks", "board"):
                 await pilot.press("G")
                 await self.settle(app, pilot)
                 self.assertEqual(self.bar(app).active, tab)
@@ -64,7 +64,7 @@ class TabBarTests(TabTestCase):
             self.assertIsInstance(app.screen, PullRequestsScreen)
             bar = self.bar(app)
             self.assertEqual(bar.active, "prs")
-            self.assertEqual(bar.tab_labels(), ["▦ Board", "⑂ Pull requests 0", "↻ Automations"])
+            self.assertEqual(bar.tab_labels(), ["▦ Board", "⑂ Pull requests 0", "↻ Automations", "⚑ Hooks"])
             keys = " ".join(self.keys(app).keys_text().plain.split())
             for part in ("/ Search", "n Next", "R Review", "esc Back"):
                 self.assertIn(part, keys)
@@ -92,7 +92,7 @@ class TabBarTests(TabTestCase):
             await pilot.press("G")
             await self.settle(app, pilot)
             first = app.screen
-            await pilot.press("G", "G")
+            await pilot.press("G", "G", "G")
             await self.settle(app, pilot)
             await pilot.press("G")
             await self.settle(app, pilot)
@@ -102,7 +102,7 @@ class TabBarTests(TabTestCase):
     async def test_switching_back_after_a_minute_reads_github_again(self):
         app = self.app()
         async with app.run_test(size=(160, 30)) as pilot:
-            await pilot.press("G", "G")
+            await pilot.press("G", "G", "G")
             await self.settle(app, pilot)
             await pilot.press("G")
             await self.settle(app, pilot)
@@ -189,7 +189,7 @@ class TabBarTests(TabTestCase):
                 header = app.screen.query_one(HeaderBar)
                 self.assertTrue(header.plain.endswith("│ inbox  v0.3.1 ↑ update"), header.plain)
                 self.assertEqual(str(app.screen.query_one("#header-view").render()), "inbox  v0.3.1 ↑ update")
-                for _tab in ("prs", "automations", "board"):
+                for _tab in ("prs", "automations", "hooks", "board"):
                     await pilot.press("G")
                     await self.settle(app, pilot)
                     header = app.screen.query_one(HeaderBar)
@@ -247,7 +247,7 @@ class TabBarTests(TabTestCase):
             self.assertEqual(HeaderBar("acme-api", "repo").plain, "herdboard │ acme-api │ repo")
 
     async def test_the_current_tab_has_an_accent_border_and_all_keep_their_size(self):
-        tabs = ("board", "prs", "automations")
+        tabs = ("board", "prs", "automations", "hooks")
         app = self.app()
         async with app.run_test(size=(160, 30)) as pilot:
             await pilot.press("G")
@@ -257,7 +257,7 @@ class TabBarTests(TabTestCase):
                 await self.settle(app, pilot)
                 self.assertEqual(self.bar(app).active, "prs")
                 sizes = {tab: app.screen.query_one(f"#tab-{tab}").region.size for tab in tabs}
-                for active_tab in ("automations", "board", "prs"):
+                for active_tab in ("automations", "hooks", "board", "prs"):
                     await pilot.press("G")
                     await self.settle(app, pilot)
                     active = app.screen.query_one(".tab.active")
@@ -279,13 +279,13 @@ class TabBarTests(TabTestCase):
         app = self.app()
         async with app.run_test(size=(160, 30)) as pilot:
             await self.settle(app, pilot)
-            self.assertEqual(self.bar(app).tab_labels(), ["▦ Board", "⑂ Pull requests", "↻ Automations"])
+            self.assertEqual(self.bar(app).tab_labels(), ["▦ Board", "⑂ Pull requests", "↻ Automations", "⚑ Hooks"])
             await pilot.press("G")
             await self.settle(app, pilot)
-            self.assertEqual(self.bar(app).tab_labels(), ["▦ Board", "⑂ Pull requests 7", "↻ Automations"])
+            self.assertEqual(self.bar(app).tab_labels(), ["▦ Board", "⑂ Pull requests 7", "↻ Automations", "⚑ Hooks"])
             await pilot.press("G", "G")
             await self.settle(app, pilot)
-            self.assertEqual(self.bar(app).tab_labels(), ["▦ Board", "⑂ Pull requests 7", "↻ Automations"])
+            self.assertEqual(self.bar(app).tab_labels(), ["▦ Board", "⑂ Pull requests 7", "↻ Automations", "⚑ Hooks"])
 
     async def test_a_tab_opened_before_the_read_shows_the_count_when_it_comes_back(self):
         # The Automations tab stays installed after it hides, so a read must reach its bar too.
@@ -301,20 +301,22 @@ class TabBarTests(TabTestCase):
                 await pilot.click(f"#tab-{tab}")
                 await self.settle(app, pilot)
                 self.assertEqual(self.bar(app).active, tab)
-                self.assertEqual(self.bar(app).tab_labels(), ["▦ Board", "⑂ Pull requests 7", "↻ Automations"], tab)
+                self.assertEqual(
+                    self.bar(app).tab_labels(), ["▦ Board", "⑂ Pull requests 7", "↻ Automations", "⚑ Hooks"], tab
+                )
 
     async def test_a_later_read_changes_the_count_on_every_tab(self):
         self.service.page.return_value = ("acme/api", Page([], 7, None))
         app = self.app()
         async with app.run_test(size=(160, 30)) as pilot:
-            await pilot.press("G", "G", "G")
+            await pilot.press("G", "G", "G", "G")
             await self.settle(app, pilot)
             self.service.page.return_value = ("acme/api", Page([], 3, None))
             app.get_screen("pull-requests").read_at -= 61
             await pilot.press("G")
             await self.settle(app, pilot)
             self.assertEqual(self.bar(app).tab_labels()[1], "⑂ Pull requests 3")
-            for tab in ("automations", "board"):
+            for tab in ("automations", "hooks", "board"):
                 await pilot.press("G")
                 await self.settle(app, pilot)
                 self.assertEqual(self.bar(app).active, tab)
@@ -327,7 +329,7 @@ class TabBarTests(TabTestCase):
             await self.settle(app, pilot)
             self.assertEqual(
                 self.bar(app).tab_labels(),
-                ["\uf0db Board", "\uf407 Pull requests", "\uf017 Automations"],
+                ["\uf0db Board", "\uf407 Pull requests", "\uf017 Automations", "\uf0ad Hooks"],
             )
 
     async def test_a_key_and_its_description_stay_on_one_line(self):
@@ -362,8 +364,9 @@ class TabBarTests(TabTestCase):
             ("board", "Board"),
             ("prs", "Pull requests"),
             ("automations", "Automations"),
+            ("hooks", "Hooks"),
         ):
-            texts = {TabBar(active)._tab_text(tab, label).plain for active in ("board", "prs", "automations")}
+            texts = {TabBar(active)._tab_text(tab, label).plain for active in ("board", "prs", "automations", "hooks")}
             self.assertEqual(len(texts), 1, tab)
             self.assertNotIn("G", texts.pop())
 
@@ -371,7 +374,7 @@ class TabBarTests(TabTestCase):
         app = self.app()
         async with app.run_test(size=(160, 30)) as pilot:
             await self.settle(app, pilot)
-            boxes = [app.screen.query_one(f"#tab-{tab}") for tab in ("board", "prs", "automations")]
+            boxes = [app.screen.query_one(f"#tab-{tab}") for tab in ("board", "prs", "automations", "hooks")]
             self.assertEqual(len({box.region.width for box in boxes}), 1, [box.region.width for box in boxes])
             for box in boxes:
                 label = box.query_one(".tab-label")
@@ -389,7 +392,7 @@ class TabBarTests(TabTestCase):
         async with app.run_test(size=(160, 30)) as pilot:
             await pilot.press("G")
             await self.settle(app, pilot)
-            for active in ("prs", "automations", "board"):
+            for active in ("prs", "automations", "hooks", "board"):
                 bar = self.bar(app)
                 self.assertEqual(bar.active, active)
                 for box in bar.query(".tab"):
@@ -429,7 +432,7 @@ class TabBarTests(TabTestCase):
             self.assertTrue(bar.narrow)
             self.assertLessEqual(hint.region.bottom, first.region.y)
             self.assertIn("G next tab", hint.plain)
-            self.assertEqual(bar.tab_labels(), ["▦ Board", "⑂ Pull requests", "↻ Automations"])
+            self.assertEqual(bar.tab_labels(), ["▦ Board", "⑂ Pull requests", "↻ Automations", "⚑ Hooks"])
 
     async def test_the_pull_request_rows_fill_the_width_and_cut_long_titles(self):
         from herdboard.board import PullRequestRow

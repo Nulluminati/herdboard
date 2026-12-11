@@ -2231,25 +2231,11 @@ def _cmd_hook(ctx: _Context) -> dict:
     return hooks.execute(store, args.id, path, config_file=config_path(args.config))
 
 
-def hook_event_text(item: dict) -> str:
-    """The event of a hook, with its column: `card.moved → Review`."""
-    return f"{item['event']} → {item['to']}" if item.get("to") else item["event"]
-
-
-def hook_action_text(item: dict) -> str:
-    """The action of a hook: `run: <command>`, `notify` or `automation: <id>`."""
-    if item["action"] == "run":
-        return f"run: {item.get('command') or ''}"
-    if item["action"] == "automation":
-        return f"automation: {item.get('automation') or ''}"
-    return item["action"]
-
-
 def _hook_line(item: dict) -> str:
     state = "on " if item["enabled"] else "off"
     return (
         f"{item['id']}  {state}  {item['name']}  "
-        f"({hook_event_text(item)}; {item.get('board') or 'all boards'}; {hook_action_text(item)})"
+        f"({hooks.event_text(item)}; {item.get('board') or 'all boards'}; {hooks.action_text(item)})"
     )
 
 

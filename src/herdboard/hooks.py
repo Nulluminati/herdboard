@@ -308,6 +308,22 @@ def fields(item: Hook) -> dict:
     return {key: getattr(item, key) for key in Hook.__dataclass_fields__}
 
 
+def event_text(item: dict) -> str:
+    """The event of a hook, with its column: `card.moved → Review`."""
+    return f"{item['event']} → {item['to']}" if item.get("to") else item["event"]
+
+
+def action_text(item: dict, titles: dict[str, str] | None = None) -> str:
+    """The action of a hook: `run: <command>`, `notify`, or `automation: <id>` with the title from `titles`."""
+    if item["action"] == "run":
+        return f"run: {item.get('command') or ''}"
+    if item["action"] == "automation":
+        automation = item.get("automation") or ""
+        title = (titles or {}).get(automation)
+        return f"automation: {automation} {title}" if title else f"automation: {automation}"
+    return item["action"]
+
+
 # Last runs
 
 

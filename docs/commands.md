@@ -42,7 +42,7 @@
 | `herdboard search <term>` | List the open Linear issues of your teams that match, or one issue by identifier |
 | `herdboard init` | Create the board for the current repository |
 | `herdboard migrate <TODO.md> [--board] [--yes]` | Convert a free-form `TODO.md` into cards |
-| `herdboard doctor [--fix] [--offline]` | Check the boards, the config, Linear, the automations and the state files |
+| `herdboard doctor [--fix] [--offline]` | Check the boards, the config, Linear, the automations, the hooks and the state files |
 | `herdboard update` | Install the latest herdboard release, for the Herdr plugin and the `herdboard` command, when either is older. Only a GitHub install of the plugin updates. With a linked clone, it updates only the command; run `git pull` in the clone for the plugin |
 | `herdboard convert-store [--dry-run]` | Convert the old Markdown boards to board folders, once. See [Convert old boards](files.md#convert-old-boards) |
 | `herdboard automation list` | List the automations, with the next due time and the last run |
@@ -55,8 +55,14 @@
 | `herdboard automation attach <aid> FILE [--name]` / `attach <aid> --remove NAME` | Add or remove an automation attachment |
 | `herdboard automation tick` | Spawn and start the due runs (the timer runs it) |
 | `herdboard automation timer install\|remove\|status` | Set up, remove or check the timer that runs the tick |
+| `herdboard hook list` | List the hooks, with the last run of each |
+| `herdboard hook add --name N --event E --action A [--to COLUMN] [--board] [--command] [--automation <aid>] [--timeout S]` | Add a hook. Events: `card.moved`, `card.merged`, `card.finished`, `factory.done`. Actions: `run` (needs `--command`), `notify`, `automation` (needs `--automation`). See [Hooks](hooks.md) |
+| `herdboard hook edit <hid> [the add options]` | Change a hook. An empty `--to` or `--board` clears it. A new event or action clears the fields that it does not use |
+| `herdboard hook remove <hid> [--yes]` | Remove a hook |
+| `herdboard hook on\|off <hid>` | Switch a hook on or off |
+| `herdboard hook test <hid> <id>` | Fire a hook once for a card, whether it is on and its filters match or not |
 
-- `<id>` is a todo ID (`t7k2`) or a Linear identifier (`ENG-123`). `<aid>` is an automation ID (`a7k2`).
+- `<id>` is a todo ID (`t7k2`) or a Linear identifier (`ENG-123`). `<aid>` is an automation ID (`a7k2`). `<hid>` is a hook ID (`h3k2`).
 - Every command takes `--json`, `--config FILE` and `-C DIR` (run as if in `DIR`).
 - With `--json`, output goes to standard output as JSON. An error has the form `{"error": {"code": "…", "message": "…"}}`. The skill lists the error codes.
 - In `show --json` and `list --json`, each card's `changes` gives the lines that its worktree changes since its branch left the base: `{"added": 12, "removed": 3, "files": 4}`. The count includes the uncommitted edits and the untracked text files. It is `null` for a card without a worktree, a card without a repository, or when Git fails. Other commands give `null`.

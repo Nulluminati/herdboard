@@ -27,6 +27,9 @@ from herdboard.board import (
     FactoryPresetScreen,
     FactoryRestartScreen,
     HelpScreen,
+    HookDetailScreen,
+    HookFormScreen,
+    HookTestScreen,
     IssueSearchScreen,
     ModalBase,
     ModelScreen,
@@ -37,6 +40,7 @@ from herdboard.board import (
     StateScreen,
     TargetScreen,
 )
+from herdboard.hooks import Hook
 from herdboard.pr_reviews import PullRequest
 from support.herdboard_board import BoardTestCase
 
@@ -94,6 +98,13 @@ class ModalStyleTests(BoardTestCase):
             "last_card": None,
             "last_result": None,
         }
+        hook_entry = {
+            **asdict(Hook("h123", "Push main", "card.merged", "run", command="git push")),
+            "last_run": None,
+            "last_card": None,
+            "last_result": None,
+            "last_ok": None,
+        }
         config = ConfigScreen(
             self.repo_path,
             self.store.board_meta(self.repo_path),
@@ -135,6 +146,9 @@ class ModalStyleTests(BoardTestCase):
             AutomationFormScreen("Add an automation", ["inbox"], [], Mock(), self.config),
             AutomationDetailScreen(entry),
             AutomationDetailScreen({**entry, "attachments": [file]}),
+            HookFormScreen("Add a hook", ["inbox"], ["Review"], {"a123": "An automation"}, Mock()),
+            HookDetailScreen(hook_entry, {}),
+            HookTestScreen("h123", "Push main", card.ref),
         ]
 
     async def test_every_modal_has_consistent_border_shortcuts(self):

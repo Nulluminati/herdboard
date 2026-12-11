@@ -105,6 +105,7 @@ Ask the user first before these. They change shared Linear data, open workspaces
 - `link`, `pin`, `init`, `migrate --yes`, `doctor --fix`, `convert-store`.
 - `update` (installs the latest herdboard release for the Herdr plugin and the `herdboard` command, when either is older). With a linked clone of the plugin, it updates only the command. When the clone is older too, the result has a `hint`: tell the user to run `git pull` in the clone.
 - Every `automation` command except `automation list`. Automations spawn cards and start agents on a schedule; change one only when the user asks.
+- Every `hook` command except `hook list`. Hooks run commands and start agents when board events happen; change or test one only when the user asks.
 
 ```bash
 herdboard --json start tep3 --agent pi        # worktree, workspace, card to In progress, pi with the card
@@ -214,6 +215,16 @@ herdboard --json automation timer status      # is the timer that runs the tick 
 Schedules: `every day`, `every weekday`, `every week on monday[, thursday]`, `every month on the 1st`, `every N days` (N up to 365), `every N weeks` (N up to 52), each with an optional `at HH:MM` (default 09:00), in local time.
 
 When your brief has a "GitHub pull requests" section, the automation lets you run `gh pr merge` on pull requests whose checks pass and that need no code change. Log each one that you merged or left. You still never push or merge your own card branch.
+
+## Hooks
+
+A hook (ID `h3k2`) runs a shell command, a Herdr notification or an automation when a board event happens: `card.moved`, `card.merged`, `card.finished` or `factory.done`. A hook's result is one line in the card's log, such as `Hook h3k2 ran: exit 0`. A card that a hook's automation spawned has the details line `Triggered by hook h3k2: <event> on card <id> (board <board>)`: read that card for the context of your task.
+
+```bash
+herdboard --json hook list                    # each hook and its last run
+herdboard --json hook add --name "Notify on Review" --event card.moved --to Review --action notify
+herdboard --json hook test h3k2 t5hs          # fire the hook once for a card
+```
 
 ## When you plan a card
 

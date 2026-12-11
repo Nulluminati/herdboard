@@ -83,7 +83,8 @@ When at least one automation is on and the timer is not active, the status line 
 | `x` | Remove the automation, after you confirm. Its cards stay |
 | `r` | Read the automations again. The tab also reads them every 30 seconds |
 | `v` | List this repository's automations, or all of them. Outside a repository the key is dim |
-| `escape`, `G` | Back to the board |
+| `escape` | Back to the board |
+| `G` | Go to the [Hooks tab](hooks.md#the-hooks-tab) |
 
 A pause, a resume or an edit checks only the fields that it changes. A change of the agent also checks the thinking level, and a change that turns on factory mode also checks the board. A saved board, type, preset, schedule, agent, model, thinking level or tag that became invalid later does not block it. The same applies to `automation pause`, `resume` and `edit`.
 

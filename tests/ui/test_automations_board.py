@@ -56,19 +56,19 @@ class AutomationsBoardTestCase(TabTestCase):
 
 
 class TabTests(AutomationsBoardTestCase):
-    async def test_G_cycles_board_prs_automations_board(self):
+    async def test_G_cycles_board_prs_automations_hooks_board(self):
         app = self.app()
         async with app.run_test(size=(160, 30)) as pilot:
             await self.settle(app, pilot)
             seen = []
-            for _ in range(4):
+            for _ in range(5):
                 seen.append(self.tab(app))
                 await pilot.press("G")
                 await self.settle(app, pilot)
                 kinds = [type(screen) for screen in app.screen_stack]
                 self.assertLessEqual(sum(kind in kinds for kind in (PullRequestsScreen, AutomationsScreen)), 1, kinds)
                 self.assertLessEqual(len(app.screen_stack), 2)
-            self.assertEqual(seen, ["board", "prs", "automations", "board"])
+            self.assertEqual(seen, ["board", "prs", "automations", "hooks", "board"])
 
     async def test_a_click_on_each_tab_goes_there_from_each_tab(self):
         # Each tab follows each tab once in this walk, so one click per step covers every ordered pair.
@@ -97,12 +97,13 @@ class TabTests(AutomationsBoardTestCase):
                 await self.settle(app, pilot)
                 self.assertEqual(app.screen_stack, stack, tab)
 
-    async def test_the_tab_is_the_last_one(self):
+    async def test_the_tab_comes_before_hooks(self):
         app = self.app()
         async with app.run_test(size=(160, 30)) as pilot:
             await self.open_tab(app, pilot)
             self.assertEqual(
-                app.screen.query_one(TabBar).tab_labels(), ["▦ Board", "⑂ Pull requests 0", "↻ Automations"]
+                app.screen.query_one(TabBar).tab_labels(),
+                ["▦ Board", "⑂ Pull requests 0", "↻ Automations", "⚑ Hooks"],
             )
 
     async def test_the_board_keys_do_not_work_on_the_tab(self):
