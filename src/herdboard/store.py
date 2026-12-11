@@ -119,6 +119,8 @@ class CardView:
     has_attachments: bool = False
     # Board-only: True when the card has a plan attachment.
     planned: bool = False
+    # Board-only: the agent cost in US dollars recorded for the card (see `costs`), or None.
+    cost: float | None = None
     # Board-only: the lines that the card's worktree adds and removes since its base, while the worktree exists.
     changes: Changes | None = None
     # Board-only: "reviewed" while the branch HEAD is the commit of the last agent review, "new commits" after it.

@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from herdboard import activity, cli, prompts, start, watch
+from herdboard import activity, cli, costs, prompts, start, watch
 from herdboard.config import load_config
 from herdboard.model import ConflictError, IoError
 from herdboard.store import Store
@@ -1323,6 +1323,58 @@ class ClosedPipeTests(CliTestCase):
             with self.subTest(args=args):
                 result = self.run_into_closed_pipe(*args)
                 self.assertEqual((result.returncode, result.stderr), (0, ""))
+
+
+class CostCommandTests(CliTestCase):
+    """`record-cost` records the agent cost of started cards; `show` reports a card's cost."""
+
+    def write_starts(self, records):
+        state = Path(os.environ["XDG_STATE_HOME"]) / "herdboard"
+        state.mkdir(parents=True, exist_ok=True)
+        (state / "starts.json").write_text(json.dumps(records))
+
+    def test_record_cost_with_a_workspace_captures_only_the_card_of_that_workspace(self):
+        one = self.run_json("add", "one", directory=self.plain)["card"]["ref"]
+        two = self.run_json("add", "two", directory=self.plain)["card"]["ref"]
+        self.write_starts({one: {"ref": one, "workspace_id": "wA"}, two: {"ref": two, "workspace_id": "wB"}})
+        with mock.patch.object(costs, "capture") as capture:
+            out, _ = self.run_cli("record-cost", "--workspace", "wB")
+        self.assertEqual(out, "")
+        self.assertEqual([call.args[1] for call in capture.call_args_list], [two])
+        self.assertEqual(capture.call_args.kwargs["start_record"]["workspace_id"], "wB")
+
+    def test_record_cost_without_a_workspace_captures_every_started_card(self):
+        one = self.run_json("add", "one", directory=self.plain)["card"]["ref"]
+        self.write_starts({"ISSUE-ID": {"ref": "ENG-12", "workspace_id": "wA"}, one: {"workspace_id": "wB"}})
+        with mock.patch.object(costs, "capture") as capture:
+            self.run_cli("record-cost")
+        self.assertEqual(sorted(call.args[1] for call in capture.call_args_list), sorted(["ENG-12", one]))
+
+    def test_show_json_reports_no_cost_for_a_card_without_one(self):
+        ref = self.run_json("add", "one", directory=self.plain)["card"]["ref"]
+        data = self.run_json("show", ref, directory=self.plain)
+        self.assertIsNone(data["cost"])
+        self.assertNotIn("cost", data["card"])
+
+    def test_show_json_reports_the_cost_total_and_sessions(self):
+        ref = self.run_json("add", "one", directory=self.plain)["card"]["ref"]
+        store = Store(load_config(self.config))
+        agents = [
+            {
+                "agent": "claude",
+                "pane_id": "w1:p1",
+                "agent_session": {"value": "s1"},
+                "tokens": {"claude_cost": "$1.25"},
+            },
+            {"agent": "pi", "pane_id": "w1:p2", "agent_session": {"value": "s2"}, "tokens": {"pi_cost": "$2.96"}},
+        ]
+        costs.record(store, ref, agents)
+        data = self.run_json("show", ref, directory=self.plain)
+        self.assertEqual(data["cost"]["total"], 4.21)
+        self.assertEqual([s["pane"] for s in data["cost"]["sessions"]], ["w1:p1", "w1:p2"])
+        self.assertNotIn("cost", data["card"])
+        out, _ = self.run_cli("show", ref, directory=self.plain)
+        self.assertIn("cost: $4.21 (2 sessions)", out.splitlines())
 
 
 if __name__ == "__main__":

@@ -56,3 +56,9 @@ command = ["python3", "bin/restore_panes.py"]
 [[events]]
 on = "pane.agent_detected"
 command = ["python3", "bin/sidebar_refresh.py"]
+
+# Record a started card's agent cost from Herdr's cost tokens, which Herdr loses when a
+# pane closes. The script starts herdboard only for a pane in a started card's workspace.
+[[events]]
+on = "pane.agent_status_changed"
+command = ["python3", "bin/record_cost.py"]

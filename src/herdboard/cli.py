@@ -19,6 +19,7 @@ from . import (
     agent_states,
     attachments,
     automations,
+    costs,
     decision,
     factory,
     git_changes,
@@ -321,6 +322,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     # Linear cards come from the cache, so a startup without a connection does not wait for Linear.
     sub.set_defaults(offline=True)
+
+    sub = command("record-cost", "record the agent cost of the started cards from Herdr (run on Herdr agent events)")
+    sub.add_argument("--workspace", help="only the card whose start record names this Herdr workspace")
 
     sub = command("review", "review a started card's work: in Hunk next to its agent, by another agent, or both")
     sub.add_argument("ref")
@@ -650,7 +654,7 @@ def _card_dict(card: CardView) -> dict:
     )
     del data["pr_writing"], data["planning"], data["has_attachments"], data["issue_id"], data["worktree"], data["agent"]
     del data["planned"], data["reviewed"], data["agent_status"], data["planning_status"], data["review_status"]
-    del data["pr_write_status"], data["repoless"], data["linear_attachments"], data["pr_url"]
+    del data["pr_write_status"], data["repoless"], data["linear_attachments"], data["pr_url"], data["cost"]
     data["path"] = str(card.path) if card.path is not None else None
     return data
 
@@ -747,12 +751,29 @@ def _work_text(work: dict | None) -> list[str]:
     return [f"agent: {agent}" + (f" ({work['thinking']})" if work.get("thinking") else "")]
 
 
+def _cost_text(cost: dict | None) -> list[str]:
+    if not cost:
+        return []
+    count = len(cost["sessions"])
+    return [f"cost: {costs.label(cost['total'])} ({count} session{'' if count == 1 else 's'})"]
+
+
 def _show_text(
-    card: CardView, log: list[dict] | None = None, files: list[dict] | None = None, work: dict | None = None
+    card: CardView,
+    log: list[dict] | None = None,
+    files: list[dict] | None = None,
+    work: dict | None = None,
+    cost: dict | None = None,
 ) -> str:
     if card.source == "linear":
         return "\n".join(
-            [_show_linear_text(card), *_work_text(work), *_attachments_text(files or []), *_log_text(log or [])]
+            [
+                _show_linear_text(card),
+                *_work_text(work),
+                *_cost_text(cost),
+                *_attachments_text(files or []),
+                *_log_text(log or []),
+            ]
         )
     lines = [card.title, f"{card.board} / {card.column}", f"ref: {card.ref}"]
     if card.parent:
@@ -764,6 +785,7 @@ def _show_text(
     if card.tags:
         lines.append("tags: " + ", ".join(card.tags))
     lines.extend(_work_text(work))
+    lines.extend(_cost_text(cost))
     lines.extend(card.body)
     lines.extend(_attachments_text(files or []))
     lines.extend(_log_text(log or []))
@@ -977,6 +999,13 @@ def _card_work(ref: str) -> dict | None:
     return {key: record.get(key) for key in ("agent", "model", "thinking")}
 
 
+def _card_cost(ctx: _Context, card: CardView) -> dict | None:
+    """The card's recorded agent cost, or None when nothing is recorded."""
+    ledger = costs.read(ctx.config, card.ref)
+    amount, count = costs.total(ledger)
+    return {"total": round(amount, 2), "sessions": ledger["sessions"]} if count else None
+
+
 def _cmd_show(ctx: _Context) -> dict:
     ref = ctx.args.ref
     if LINEAR_REF.match(ref):
@@ -990,6 +1019,7 @@ def _cmd_show(ctx: _Context) -> dict:
             "attachments": _card_attachments(ctx, card),
             "factory": factory.summary(factory.factory_state(card.ref)),
             "work": _card_work(card.ref),
+            "cost": _card_cost(ctx, card),
         }
     card = ctx.store.show(ref, archived=True)
     _mark_changes(ctx, [card])
@@ -999,6 +1029,7 @@ def _cmd_show(ctx: _Context) -> dict:
         "attachments": _card_attachments(ctx, card),
         "factory": factory.summary(factory.factory_state(card.ref)),
         "work": _card_work(card.ref),
+        "cost": _card_cost(ctx, card),
     }
 
 
@@ -1515,6 +1546,18 @@ def _cmd_sidebar_refresh(ctx: _Context) -> dict:
         return _find_linear_card(ctx, ref)[0]
 
     sidebar_refresh(card_for)
+    return {}
+
+
+def _cmd_record_cost(ctx: _Context) -> dict:
+    from .linear_source import state_dir
+    from .start import _read
+
+    workspace = ctx.args.workspace
+    for key, record in _read(state_dir() / "starts.json").items():
+        if not isinstance(record, dict) or (workspace and record.get("workspace_id") != workspace):
+            continue
+        costs.capture(ctx.store, record.get("ref") or key, start_record=record)
     return {}
 
 
@@ -2386,6 +2429,7 @@ COMMANDS = {
     "plan": _cmd_plan,
     "plan-wait": _cmd_plan_wait,
     "sidebar-refresh": _cmd_sidebar_refresh,
+    "record-cost": _cmd_record_cost,
     "restore-panes": _cmd_restore_panes,
     "review": _cmd_review,
     "decide": _cmd_decide,
@@ -2477,7 +2521,7 @@ def _render_watch_change(ref: str, change: dict) -> None:
 
 
 def _render(command: str, result: dict, as_json: bool, action: str | None = None) -> None:
-    if command in ("board", "sidebar-refresh", "restore-panes"):
+    if command in ("board", "sidebar-refresh", "restore-panes", "record-cost"):
         return
     if command == "convert-store":
         _emit_json(result) if as_json else _render_convert(result)
@@ -2751,6 +2795,8 @@ def _render(command: str, result: dict, as_json: bool, action: str | None = None
                 data["factory"] = result["factory"]
             if "work" in result:
                 data["work"] = result["work"]
+            if "cost" in result:
+                data["cost"] = result["cost"]
             if result.get("hint"):
                 data["hint"] = result["hint"]
             if "notice" in result:
@@ -2769,7 +2815,11 @@ def _render(command: str, result: dict, as_json: bool, action: str | None = None
     elif command == "list":
         print(_list_text(result["cards"]))
     elif command == "show":
-        print(_show_text(result["card"], result.get("log"), result.get("attachments"), result.get("work")))
+        print(
+            _show_text(
+                result["card"], result.get("log"), result.get("attachments"), result.get("work"), result.get("cost")
+            )
+        )
     elif command == "promote":
         print(_card_line(result["card"]))
         if result["sub_issues"]:
@@ -2862,6 +2912,7 @@ def _main(argv: list[str] | None) -> int:
             "add",
             "sidebar-refresh",
             "restore-panes",
+            "record-cost",
             "details",
             "convert-store",
             "prompts",
