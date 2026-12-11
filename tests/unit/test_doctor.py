@@ -152,6 +152,16 @@ class DoctorTests(unittest.TestCase):
         (found,) = self.findings("prompt_invalid", expect=1)
         self.assertEqual((found["level"], found["path"]), ("error", str(path)))
 
+    def test_a_prompt_path_that_is_not_a_file_is_an_error(self):
+        board = self.board()
+        folder = board / "prompts" / "review" / "focus.md"
+        folder.mkdir(parents=True)
+        pipe = board / "prompts" / "review" / "extra.md"
+        os.mkfifo(pipe)
+        found = self.findings("prompt_invalid", expect=1)
+        self.assertEqual(sorted(f["path"] for f in found), sorted([str(folder), str(pipe)]))
+        self.assertTrue(all(f["level"] == "error" and "not a regular file" in f["message"] for f in found))
+
     def test_markdown_structure_in_a_one_line_prompt_is_a_warning(self):
         board = self.board()
         paths = [

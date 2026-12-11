@@ -25,7 +25,7 @@ from .linear_cards import LINEAR_REF, issue_card
 from .linear_states import refuse
 from .model import HerdboardError
 from .pr_reviews import CI_STATES
-from .prompts import Prompts, for_card, global_dir, log_use
+from .prompts import PromptError, Prompts, for_card, global_dir, log_use
 from .start import (
     NEW_REPO,
     REPOLESS,
@@ -383,18 +383,24 @@ def _tell_feedback(store, ref, record, notice, config_file) -> dict:
                 changes["pr_public_noted"] = True
             return changes
         match = PR_URL.match(url)
-        prompts = _feedback_prompts(store, ref, record, config_file)
-        text = feedback_prompt(
-            prompts,
-            ref=ref,
-            url=url,
+        values = {
+            "ref": ref,
+            "url": url,
             # Failed CI after the cap is in the log, not in the prompt.
-            summary=_summary(notice, notice["new_ci"] and not capped),
-            owner=match["owner"],
-            repo=match["repo"],
-            number=match["number"],
-            command=herdboard_command(config_file),
-        )
+            "summary": _summary(notice, notice["new_ci"] and not capped),
+            "owner": match["owner"],
+            "repo": match["repo"],
+            "number": match["number"],
+            "command": herdboard_command(config_file),
+        }
+        prompts = _feedback_prompts(store, ref, record, config_file)
+        try:
+            text = feedback_prompt(prompts, **values)
+        except PromptError as error:
+            # The feedback is marked as told: the agent gets it now, without the file that cannot be read.
+            log(f"{error}. The agent gets the PR feedback prompt without the prompt overrides.")
+            prompts = Prompts.defaults()
+            text = feedback_prompt(prompts, **values)
         herdr("agent", "prompt", record["pane_id"], text)
         log_use(store, ref, prompts)
     except HerdboardError:

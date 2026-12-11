@@ -264,7 +264,7 @@ Errors are JSON on stdout: `{"error": {"code": "...", "message": "..."}}`. Exit 
 | `no_image`, `timeout` | Codex made no mockup image, or made none in 10 minutes. Tell the user the message. |
 | `unknown_type` | The type is not in the `types` setting. The message lists the types. Use one of them, or ask the user. |
 | `prompt_unknown` | No prompt has that name. Run `prompts list` for the names. |
-| `prompt_invalid` | A prompt file cannot be read or is not UTF-8. Tell the user the path in the message. |
+| `prompt_invalid` | A prompt file cannot be read, is not UTF-8, or is not a regular file. Tell the user the path in the message. |
 | `usage` | The arguments are wrong. Use only the forms in this skill, or read `herdboard <command> --help`. Do not guess options. |
 | `io` | herdboard could not read or write a file or folder. Tell the user the message. |
 | `old_format` | The todos folder still has the old Markdown boards (`inbox.md`, `projects/*.md`). Tell the user to run `herdboard convert-store`. Do not run it yourself. |

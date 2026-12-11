@@ -477,6 +477,26 @@ class RoundTests(FactoryTestCase):
         self.assertEqual(caught.exception.code, "prompt_invalid")
         self.assertEqual(self.lens_starts(), [])
 
+    def test_every_lens_request_is_built_before_the_first_reviewer_starts(self):
+        self.write_plan(verified_plan(lenses="security, code"))
+        self.start_factory()
+        self.commit(self.worktree, "a.txt", "a\n", "feat: a")
+        board = self.store.show(self.card.ref).path / "prompts" / "lens"
+        board.mkdir(parents=True)
+        (board / "code.md").write_text("BOARD CODE FOCUS\n")
+        launch = factory.launch_reviewer
+
+        def break_the_file(*args, **kwargs):
+            # The file breaks after the first reviewer starts: the round already has every request.
+            pane = launch(*args, **kwargs)
+            (board / "code.md").write_bytes(b"\xff\xfe")
+            return pane
+
+        with patch.object(factory, "launch_reviewer", side_effect=break_the_file):
+            review = factory.run_round(self.store, self.card.ref, self.record(), self.card, 1)
+        self.assertEqual(len(self.lens_starts()), 2)
+        self.assertIn("BOARD CODE FOCUS", (review["folder"] / "code" / "request.md").read_text())
+
     def test_one_reviewer_per_plan_lens_with_its_kind_name_and_split(self):
         self.write_plan(verified_plan(lenses="security, code"))
         self.start_factory()

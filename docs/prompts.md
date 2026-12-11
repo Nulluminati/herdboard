@@ -18,9 +18,9 @@ Override files live in two folders. Both use the same relative paths, such as `l
 
 For a section, the board file wins over the global file, and the global file wins over the default. Extra directions stack: herdboard inserts the global text, then the board text.
 
-The board is the card's own board. A Linear card, a pull request review and other work with a repository use the board whose `repo` names that repository. An automation plan uses the automation's board. With no board, only the global layer applies.
+The board is the card's own board. A Linear card, a pull request review and other work with a repository use the board whose `repo` names that repository. An automation plan uses the automation's board. With no board, only the global layer applies. A Linear issue that has not started has no repository yet, so a mockup for it takes only the global layer. herdboard does not guess the repository there, because a guess can pick the wrong board.
 
-herdboard never reads prompt files from a repository, a card worktree or a pull request checkout. An agent writes the worktree, and a stranger can write a pull request. The board and config folders are yours.
+herdboard never reads prompt files from a repository, a card worktree or a pull request checkout. An agent writes the worktree, and a stranger can write a pull request. The board and config folders are yours. herdboard follows a symbolic link in them, because you made the link.
 
 ## Names
 
@@ -69,17 +69,33 @@ herdboard prompts edit review/extra --global
 
 Without `--board NAME` or `--global`, the commands use the board of the current repository, else the global layer. `edit` creates a missing file: a section starts as a copy of its default, and extra directions start empty. It opens `$VISUAL` or `$EDITOR` on a terminal. With `--json`, or without a terminal or an editor, it prints the path.
 
+`list` counts an empty `extra.md` as no layer, because it adds nothing to the prompt. An empty section file counts, because it removes the section.
+
+With `--json`, every command returns one object, as the other herdboard commands do:
+
+| Command | Fields |
+|---|---|
+| `list` | `board`, `global_dir`, `board_dir`, and `prompts`: a list of objects with `name`, `kind` (`section` or `extra`) and `layers` |
+| `show` | `name`, `layers` and `text` |
+| `edit` | `path`, `layer`, `created` and `edited` |
+
 herdboard reads the files each time it builds a prompt. A change applies to the next prompt, also in a factory run that already runs.
 
 ## The card log
 
-Each prompt that uses an override adds one line to the card's log, such as:
+Each action that sends a prompt with an override adds one line to the card's log, such as:
 
 ```
 Prompt overrides: lens/security (board), review/extra (global, board)
 ```
 
-A prompt with only defaults adds no line. An automation plan logs on the automation's log. A pull request review has no card, so it logs nothing.
+A factory round writes one line for all its lens reviewers, and a `mockup` command writes one line for all its options. One line for each reviewer would fill the log with almost the same text. A prompt with only defaults adds no line. An automation plan logs on the automation's log. A pull request review has no card, so it logs nothing.
+
+## When a file cannot be read
+
+A prompt that needs a file that cannot be read stops with the code `prompt_invalid`, and the message names the file. The agent does not start. An automation planner closes its new workspace again, and a factory round starts none of its lens reviewers. Fix the file, then run the command again.
+
+One prompt does not stop: the pull request feedback prompt. herdboard tells the agent about each feedback only once, so it logs the error on the card and sends the prompt without the overrides.
 
 ## doctor
 
@@ -89,5 +105,5 @@ A prompt with only defaults adds no line. An automation plan logs on the automat
 |---|---|---|
 | `prompt_unknown` | warning | herdboard does not read the file: a wrong name, or not `.md` |
 | `prompt_empty` | warning | A section file is empty, so the prompt loses that section. Remove the file to use the default |
-| `prompt_invalid` | error | The file cannot be read, or it is not UTF-8. A prompt that needs it fails with the same code |
+| `prompt_invalid` | error | The file cannot be read, it is not UTF-8, or it is not a regular file, such as a folder. A prompt that needs it fails with the same code |
 | `prompt_multiline` | warning | One-line extra directions hold Markdown headings or list items |

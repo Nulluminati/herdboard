@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -237,6 +238,31 @@ class PromptOverrideTests(unittest.TestCase):
         text = CASES["review"](given)
         self.assertIn("## Extra directions from the user\n\nGLOBAL EXTRA\n\nBOARD EXTRA\n\nWrite your findings", text)
         self.assertEqual(given.log_line(), "Prompt overrides: review/extra (global, board)")
+
+    def test_a_prompt_path_that_is_not_a_file_is_invalid_and_is_not_opened(self):
+        (self.board_dir / "review" / "focus.md").mkdir(parents=True)
+        os.mkfifo(self.board_dir / "review" / "extra.md")
+        given = Prompts(None, self.board_dir)
+        for build in (lambda: given.section("review/focus"), lambda: given.extra("review")):
+            with self.subTest(build=build), self.assertRaises(HerdboardError) as caught:
+                build()
+            self.assertEqual(caught.exception.code, "prompt_invalid")
+            self.assertIn("not a regular file", str(caught.exception))
+
+    def test_an_empty_extra_file_is_not_a_layer_that_applies(self):
+        write(self.global_dir, "review/extra", "GLOBAL EXTRA")
+        write(self.board_dir, "review/extra", " \n")
+        write(self.board_dir, "review/focus", "")
+        given = Prompts(self.global_dir, self.board_dir)
+        self.assertEqual(prompts.layers(given, "review/extra"), ["global"])
+        self.assertEqual(prompts.layers(given, "review/focus"), ["board"])
+        listed = {entry["name"]: entry["layers"] for entry in prompts.listing(given)}
+        self.assertEqual((listed["review/extra"], listed["review/focus"]), (["global"], ["board"]))
+
+    def test_an_unreadable_extra_file_is_listed_as_a_layer(self):
+        (self.board_dir / "review").mkdir(parents=True)
+        (self.board_dir / "review" / "extra.md").write_bytes(b"\xff\xfe")
+        self.assertEqual(prompts.layers(Prompts(None, self.board_dir), "review/extra"), ["board"])
 
 
 class PromptsForTests(StoreTestCase):

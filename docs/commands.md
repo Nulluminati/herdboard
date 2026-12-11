@@ -105,7 +105,7 @@ herdboard shows the result and asks before it writes. The original file does not
 - Old Markdown boards that `convert-store` did not convert yet, and config keys that herdboard no longer reads
 - The config file, and Linear links, labels, pinned issues and the API key
 - Sub-cards whose parent is missing
-- Prompt files that herdboard does not read, that are empty, unreadable, or that lose their form in a one-line prompt (see [Prompts](prompts.md#doctor))
+- Prompt files that herdboard does not read, that are empty, unreadable or not regular files, or that lose their form in a one-line prompt (see [Prompts](prompts.md#doctor))
 - Automations whose runs fail: a bad schedule, a missing board, a board without a repository, or a factory automation without a valid `herdboard-verification` block
 - Unfinished `promote` records, old start records and old checkout paths
 - Whether `herdr` and `gh` are on the path

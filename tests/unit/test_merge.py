@@ -812,6 +812,18 @@ class PullRequestFeedbackTests(OpenPullRequestTestCase):
         )
         self.assertEqual(self.log().count("Prompt overrides: pr-feedback/extra (board)"), 1)
 
+    def test_an_unreadable_prompt_file_is_logged_and_the_default_prompt_is_sent(self):
+        board = self.store.show(self.card.ref).path / "prompts" / "pr-feedback"
+        board.mkdir(parents=True)
+        (board / "extra.md").write_bytes(b"\xff\xfe")
+        self.gh.comments = [("ana", "2026-12-01T10:05:00Z")]
+        self.poll()
+        self.assertEqual(self.prompts(), [self.prompt("1 new review comment")])
+        [error] = [m for m in self.log() if "cannot read the prompt file" in m]
+        self.assertIn(str(board / "extra.md"), error)
+        self.assertIn("without the prompt overrides", error)
+        self.assertNotIn("Prompt overrides:", "\n".join(self.log()))
+
     def test_own_and_older_comments_send_nothing(self):
         self.gh.comments = [("me", "2026-12-01T10:05:00Z"), ("ana", "2026-12-01T09:00:00Z")]
         self.poll()

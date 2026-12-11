@@ -1339,6 +1339,21 @@ class PlanAutomationTests(LocalTime):
         self.assertEqual(self.log(added.id)[0], "Prompt overrides: automation-plan/how-to-plan (board)")
         self.assertIn("Planning started", self.log(added.id)[1])
 
+    def test_an_unreadable_prompt_file_removes_the_planning_worktree(self):
+        (self.board / "prompts" / "automation-plan").mkdir(parents=True)
+        (self.board / "prompts" / "automation-plan" / "extra.md").write_bytes(b"\xff\xfe")
+        added = self.add(self.board.stem)
+        with self.assertRaises(HerdboardError) as caught:
+            self.planner.plan(added.id)
+        self.assertEqual(caught.exception.code, "prompt_invalid")
+        self.assertTrue(self.fake.find("worktree", "remove"))
+        branches = subprocess.run(
+            ["git", "-C", str(self.repo), "branch", "--list", f"auto/{added.id}-plan"], capture_output=True, text=True
+        ).stdout
+        self.assertEqual(branches.strip(), "")
+        plans = start.state_dir() / "plans.json"
+        self.assertNotIn(added.id, json.loads(plans.read_text()) if plans.exists() else {})
+
     def test_a_factory_automation_brief_asks_for_review_lenses(self):
         added = automations.add(self.store, title="Fix lint", schedule="every day", board=self.board.stem, factory=True)
         self.planner.plan(added.id)

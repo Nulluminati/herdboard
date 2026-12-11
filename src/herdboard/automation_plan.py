@@ -253,32 +253,36 @@ class AutomationPlanner:
             worktree = Path(place["worktree_path"])
             pane = place["pane_id"]
             plan_file = attachments.plan_path(self.config, ref)
-            prompts = prompts_for(self.store, self.config_file, board=item.board)
-            brief = write_brief(
-                f"{ref}-plan",
-                brief_text(
-                    item,
-                    worktree=worktree,
-                    branch=place.get("branch", ""),
-                    base=place.get("base", ""),
-                    repoless=repoless,
-                    plan=attachments.plan_for_agent(self.store, ref),
-                    files=attachments.listing(self.config, ref),
-                    log=activity.read(self.config, ref),
-                    plan_file=plan_file,
-                    command=herdboard_command(self.config_file),
-                    prompts=prompts,
-                ),
-            )
-            log_use(self.store, ref, prompts)
-            plan_mtime = _mtime(plan_file)
-            prompt = _one_line(
-                f"Plan herdboard automation {ref}: {item.title}. Read the brief at {brief} first; "
-                "it has the automation and how to plan it with me."
-            )
-            export_config(pane, self.config_file)
-            flags = pi_extensions.check(pi_extensions.AGENT_FLAGS, "agent", self.store, ref) if kind == "pi" else None
+            # The workspace closes again when the brief or the launch fails, such as for a prompt file that
+            # cannot be read.
             try:
+                prompts = prompts_for(self.store, self.config_file, board=item.board)
+                brief = write_brief(
+                    f"{ref}-plan",
+                    brief_text(
+                        item,
+                        worktree=worktree,
+                        branch=place.get("branch", ""),
+                        base=place.get("base", ""),
+                        repoless=repoless,
+                        plan=attachments.plan_for_agent(self.store, ref),
+                        files=attachments.listing(self.config, ref),
+                        log=activity.read(self.config, ref),
+                        plan_file=plan_file,
+                        command=herdboard_command(self.config_file),
+                        prompts=prompts,
+                    ),
+                )
+                log_use(self.store, ref, prompts)
+                plan_mtime = _mtime(plan_file)
+                prompt = _one_line(
+                    f"Plan herdboard automation {ref}: {item.title}. Read the brief at {brief} first; "
+                    "it has the automation and how to plan it with me."
+                )
+                export_config(pane, self.config_file)
+                flags = (
+                    pi_extensions.check(pi_extensions.AGENT_FLAGS, "agent", self.store, ref) if kind == "pi" else None
+                )
                 herdr(
                     "agent",
                     "start",

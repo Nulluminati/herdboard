@@ -393,10 +393,11 @@ def run_round(store, ref, record, card, number: int, config_file: Path | None = 
     files = attachments.listing(store.config, ref)
     history = history_text(folder, number - 1)
     prompts = _prompts(store, config_file, card, record)
-    # Read every lens prompt first: a prompt file that cannot be read stops the round before a reviewer starts.
-    for lens in lenses:
-        prompts.section(f"lens/{lens}")
-    prompts.extra("review")
+    # Build every request first: a prompt file that cannot be read stops the round before a reviewer starts.
+    requests = {
+        lens: lens_request(card, record, base, round_folder / lens, untracked, files, lens, history, prompts)
+        for lens in lenses
+    }
     reviewers, split_from, direction = [], record["pane_id"], "right"
     for lens in lenses:
         if (factory_state(ref) or {}).get("status") == "stopped":
@@ -406,14 +407,13 @@ def run_round(store, ref, record, card, number: int, config_file: Path | None = 
         lens_folder.mkdir(parents=True, exist_ok=True)
         for name in ("branch.patch", "uncommitted.patch"):
             shutil.copyfile(round_folder / name, lens_folder / name)
-        request = lens_request(card, record, base, lens_folder, untracked, files, lens, history, prompts)
         try:
             pane = launch_reviewer(
                 worktree,
                 kind,
                 model,
                 thinking,
-                request,
+                requests[lens],
                 lens_folder,
                 split_from,
                 direction,

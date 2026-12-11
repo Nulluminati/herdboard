@@ -814,10 +814,13 @@ def check_prompt_folder(folder: Path) -> list:
     if not folder.is_dir():
         return findings
     known = set(prompts.names())
-    for path in sorted(entry for entry in folder.rglob("*") if not entry.is_dir()):
+    for path in sorted(folder.rglob("*")):
         relative = path.relative_to(folder).as_posix()
         name = relative.removesuffix(".md")
-        if not relative.endswith(".md") or name not in known:
+        named = relative.endswith(".md") and name in known
+        if path.is_dir() and not named:
+            continue
+        if not named:
             findings.append(
                 finding(
                     "warning",
@@ -828,9 +831,9 @@ def check_prompt_folder(folder: Path) -> list:
             )
             continue
         try:
-            text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as error:
-            findings.append(finding("error", "prompt_invalid", f"cannot read: {error}", path))
+            text = prompts.read_override(path) or ""
+        except prompts.PromptError as error:
+            findings.append(finding("error", "prompt_invalid", str(error).removeprefix(f"{path}: "), path))
             continue
         if name in prompts.SECTIONS and not text.strip():
             findings.append(

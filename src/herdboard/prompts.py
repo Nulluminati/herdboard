@@ -20,6 +20,7 @@ card rules) are not sections, so no override can break a run.
 
 from __future__ import annotations
 
+import stat
 import sys
 from importlib import resources
 from pathlib import Path
@@ -101,8 +102,12 @@ def _clean(text: str) -> str:
 
 
 def read_override(path: Path) -> str | None:
-    """The text of an override file, or None when there is none. A file that cannot be read raises."""
+    """The text of an override file, or None when there is none. A file that cannot be read raises, and so
+    does a path that is not a regular file, such as a folder or a named pipe: it is not opened."""
     try:
+        mode = path.stat().st_mode
+        if not stat.S_ISREG(mode):
+            raise PromptError(f"{path}: not a regular file", "prompt_invalid")
         return path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return None
@@ -194,7 +199,18 @@ def layers(prompts: Prompts, name: str) -> list[str]:
     """The layers whose file a prompt takes: for a section the one that wins, for extra directions each one
     that has a file. Empty: the default."""
     present = [layer for layer in LAYERS if (path := prompts.path(name, layer)) is not None and path.is_file()]
-    return present[-1:] if kind(name) == "section" else present
+    if kind(name) == "section":
+        return present[-1:]
+    return [layer for layer in present if _adds_text(prompts.path(name, layer))]
+
+
+def _adds_text(path: Path) -> bool:
+    """Whether an extra file adds text to its prompt. An empty one does not. One that cannot be read counts:
+    the prompt stops on it, and `herdboard doctor` reports it."""
+    try:
+        return bool(_clean(read_override(path) or ""))
+    except PromptError:
+        return True
 
 
 def listing(prompts: Prompts) -> list[dict]:
