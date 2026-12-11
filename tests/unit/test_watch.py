@@ -9,7 +9,7 @@ from unittest import mock
 
 from herdboard import activity, attachments, watch
 from herdboard.config import load_config
-from herdboard.model import NotFoundError
+from herdboard.model import ConflictError, NotFoundError
 from herdboard.store import Store
 from support.git_env import isolated
 from support.herdboard_cli import CliTestCase
@@ -168,6 +168,73 @@ class WatchTests(CliTestCase):
         result, loop = self.wait([ref], timeout=0)
         self.assertEqual(result["reason"], "timeout")
         self.assertEqual(loop.now, 0.0)
+
+    def test_a_timeout_that_ends_inside_the_poll_does_not_read_past_it(self):
+        ref = self.add("ship")
+        read = Store.show
+        reads = []
+
+        def counted(store, card, archived=False):
+            reads.append(card)
+            return read(store, card, archived=archived)
+
+        with mock.patch.object(Store, "show", counted):
+            result, loop = self.wait([ref], timeout=0.5)
+        self.assertEqual(result["reason"], "timeout")
+        self.assertEqual(loop.now, 0.5)
+        # The baseline read only: the tick never runs after the deadline.
+        self.assertEqual(len(reads), 1)
+
+    def test_a_write_during_a_read_is_reported_on_the_next_tick(self):
+        ref = self.add("ship")
+        listed = attachments.listing
+        appended = []
+
+        def list_then_append(config, card):
+            names = listed(config, card)
+            if not appended:
+                appended.append(True)
+                activity.append(self.store, ref, "Late entry", "claude")
+            return names
+
+        with mock.patch.object(watch.attachments, "listing", list_then_append):
+            result, _ = self.wait([ref])
+        entry = result["changed"][ref]
+        self.assertEqual([change["kind"] for change in entry["changes"]], ["log"])
+        self.assertEqual([added["message"] for added in entry["changes"][0]["entries"]], ["Late entry"])
+
+    def test_a_conflict_during_a_read_does_not_end_the_wait(self):
+        ref = self.add("ship")
+        read = Store.show
+        reads = []
+
+        def conflict_once(store, card, archived=False):
+            reads.append(card)
+            if len(reads) == 2:
+                raise ConflictError(f"{card} changed on disk; retry")
+            return read(store, card, archived=archived)
+
+        with mock.patch.object(Store, "show", conflict_once):
+            result, _ = self.wait([ref], [lambda: self.store.move(ref, "In progress")])
+        self.assertEqual(result["reason"], "change")
+        self.assertEqual(result["changed"][ref]["changes"][0]["kind"], "column")
+        self.assertEqual(len(reads), 3)
+
+    def test_a_conflict_at_the_start_is_retried_once(self):
+        ref = self.add("ship")
+        read = Store.show
+        reads = []
+
+        def conflict_once(store, card, archived=False):
+            reads.append(card)
+            if len(reads) == 1:
+                raise ConflictError(f"{card} changed on disk; retry")
+            return read(store, card, archived=archived)
+
+        with mock.patch.object(Store, "show", conflict_once):
+            result, _ = self.wait([ref], [lambda: self.store.move(ref, "In progress")])
+        self.assertEqual(result["changed"][ref]["changes"][0]["kind"], "column")
+        self.assertEqual(len(reads), 3)
 
     def test_two_changed_cards_are_both_reported(self):
         first, second = self.add("one"), self.add("two")

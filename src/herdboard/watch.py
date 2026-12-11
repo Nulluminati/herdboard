@@ -16,7 +16,7 @@ from pathlib import Path
 
 from . import activity, attachments, git_changes, start
 from .config import Config
-from .model import HerdboardError, NotFoundError
+from .model import ConflictError, HerdboardError, NotFoundError
 from .store import CardView
 
 # How long a tick waits before it reads the cards again.
@@ -46,18 +46,17 @@ class Snapshot:
     gone: bool
 
 
-def card_paths(card: CardView, folder: Path | None) -> list[Path]:
+def card_paths(folder: Path | None) -> list[Path]:
     """The files whose change ends the wait: the board, and the card's own files.
 
     `folder` comes from `store.card_dir`, which names `cards/<ref>` on the board and
-    `archive/<ref>` for an archived card. A card without a board path has no files.
+    `archive/<ref>` for an archived card, so the board is two folders up. The card itself is
+    not read, because the signature must be taken before the content reads.
     """
-    if card.path is None:
+    if folder is None:
         return []
-    paths = [card.path / "board.toml"]
-    if folder is not None:
-        paths += [folder / "card.md", folder / "log.md", folder / "attachments"]
-    return paths
+    board = folder.parent.parent
+    return [board / "board.toml", folder / "card.md", folder / "log.md", folder / "attachments"]
 
 
 def signature(paths: list[Path]) -> list[tuple[int, int] | None]:
@@ -74,7 +73,13 @@ def signature(paths: list[Path]) -> list[tuple[int, int] | None]:
 
 
 def snapshot(store, config: Config, ref: str, previous_paths: list[Path], head=UNREAD) -> Snapshot:
-    """One read of a card. A card that left the board keeps the paths that it had."""
+    """One read of a card. A card that left the board keeps the paths that it had.
+
+    The signature is taken before the content reads, so a write that lands during a read shows
+    in the next tick's signature and is not lost between the two.
+    """
+    paths = card_paths(store.card_dir(ref))
+    read = signature(paths)
     try:
         card = store.show(ref, archived=True)
     except NotFoundError:
@@ -88,7 +93,6 @@ def snapshot(store, config: Config, ref: str, previous_paths: list[Path], head=U
             signature=signature(paths),
             gone=True,
         )
-    paths = card_paths(card, store.card_dir(ref))
     entries = activity.read(config, ref)
     names = {item["name"] for item in attachments.listing(config, ref)}
     return Snapshot(
@@ -97,7 +101,7 @@ def snapshot(store, config: Config, ref: str, previous_paths: list[Path], head=U
         names=names,
         head=branch_head(ref) if head is UNREAD else head,
         paths=paths,
-        signature=signature(paths),
+        signature=read,
         gone=False,
     )
 
@@ -171,16 +175,27 @@ def wait(
     interval = POLL_SECONDS if interval is None else interval
     before = {}
     for ref in refs:
-        snap = snapshot(store, config, ref, [], head=head(ref))
+        try:
+            snap = snapshot(store, config, ref, [], head=head(ref))
+        except ConflictError:
+            # A delete or an unarchive writes board.toml and moves the folder in two steps.
+            snap = snapshot(store, config, ref, [], head=head(ref))
         if snap.gone:
             raise NotFoundError(f"No card {ref}")
         before[ref] = snap
     started = {ref: baseline(snap) for ref, snap in before.items()}
     deadline = None if timeout is None else clock() + timeout
+
+    def timed_out() -> dict:
+        return {"reason": "timeout", "refs": list(refs), "changed": {}, "baseline": started}
+
     while True:
         if deadline is not None and clock() >= deadline:
-            return {"reason": "timeout", "refs": list(refs), "changed": {}, "baseline": started}
-        sleep(interval)
+            return timed_out()
+        sleep(interval if deadline is None else min(interval, deadline - clock()))
+        # A sleep that reaches the deadline reads nothing: the caller asked to stop here.
+        if deadline is not None and clock() >= deadline:
+            return timed_out()
         changed = {}
         for ref in refs:
             previous = before[ref]
@@ -188,7 +203,11 @@ def wait(
             # A commit writes no card file, so the branch HEAD of every watched card costs one read a tick.
             if signature(previous.paths) == previous.signature and current_head == previous.head:
                 continue
-            after = snapshot(store, config, ref, previous.paths, head=current_head)
+            try:
+                after = snapshot(store, config, ref, previous.paths, head=current_head)
+            except ConflictError:
+                # The card is between the two steps of another writer. Keep the old read and retry.
+                continue
             before[ref] = after
             changes = diff(previous, after)
             if changes:
