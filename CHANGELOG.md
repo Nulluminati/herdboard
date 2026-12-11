@@ -6,8 +6,23 @@ All notable changes to herdboard are in this file. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-11
+
 ### Added
 
+- Hooks run an action when a board event happens: a shell command, a Herdr
+  notification, or an automation. The events are `card.moved`, `card.merged`,
+  `card.finished` and `factory.done`, and a hook can narrow them to one board
+  or one column. Manage hooks with `herdboard hook` or in the new Hooks tab,
+  and fire one by hand with `herdboard hook test`. Each run writes a line to
+  the card's log. `herdboard doctor` checks `hooks.toml`. See
+  [docs/hooks.md](docs/hooks.md).
+- You can change what herdboard tells its agents. A Markdown file in
+  `~/.config/herdboard/prompts/` or in a board's `prompts/` folder replaces one
+  section of a prompt, such as the focus of the security lens, or adds extra
+  directions to it. `herdboard prompts list`, `show` and `edit` manage the
+  files, and `herdboard doctor` checks them. The card log names the overrides
+  that a prompt used. See [docs/prompts.md](docs/prompts.md).
 - `herdboard watch <id>... [--timeout SECONDS]` blocks until one of the cards
   changes, then prints one JSON object with the change. An orchestrating agent
   waits on several cards without polling `show`, and it sees a fix cycle that
