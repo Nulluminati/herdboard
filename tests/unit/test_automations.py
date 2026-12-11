@@ -23,6 +23,7 @@ from herdboard.model import HerdboardError
 from herdboard.store import Store
 from support.herdboard_brief import todo
 from support.herdboard_cli import CliTestCase
+from support.herdboard_costs import before, mark_captures
 from support.herdboard_start import FakeHerdr
 from support.herdboard_verification import plan as verified_plan
 
@@ -1463,8 +1464,10 @@ class PlanAutomationTests(LocalTime):
     def test_the_worker_closes_an_inbox_workspace(self):
         added = self.add("inbox")
         result = self.planner.plan(added.id)
-        self.automation_plan.wait(self.store, added.id, result["pane_id"])
+        with mark_captures(self.fake.calls):
+            self.automation_plan.wait(self.store, added.id, result["pane_id"])
         self.assertTrue(self.fake.find("workspace", "close"))
+        self.assertTrue(before(self.fake.calls, ["cost", "capture", added.id], ["workspace", "close"]))
 
     def test_the_worker_keeps_a_worktree_that_a_later_planner_opened(self):
         added = self.add(self.board.stem)

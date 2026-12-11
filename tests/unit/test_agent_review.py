@@ -11,10 +11,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from herdboard import activity, agent_review, attachments, pi_extensions, prompts, review, sandbox, start
+from herdboard import activity, agent_review, attachments, costs, pi_extensions, prompts, review, sandbox, start
 from support.git_env import isolated
 from support.herdboard_agent_review import NO_FINDINGS, ReviewerHerdr, findings_text
 from support.herdboard_cli import CliTestCase
+from support.herdboard_costs import before, cost_agent, mark_captures
 from support.herdboard_merge import MergeTestCase
 
 
@@ -673,6 +674,18 @@ class RequestTests(AgentReviewTestCase):
         self.assertEqual(len(self.calls("pane", "close")), 1)
         self.assertNotIn("agent_review", self.records()[self.card.ref])
 
+    def test_a_worker_that_cannot_start_records_the_cost_before_the_reviewer_closes(self):
+        self.started()
+        self.commit(self.worktree, "a.txt", "a\n", "feat: a")
+
+        def broken(arguments, log):
+            raise OSError("no python")
+
+        with patch.object(agent_review, "start_worker", broken), mark_captures(self.fake.calls):
+            with self.assertRaises(review.ReviewError):
+                self.reviewer.request(self.card.ref)
+        self.assertTrue(before(self.fake.calls, ["cost", "capture", self.card.ref], ["pane", "close"]))
+
 
 class WaitTests(AgentReviewTestCase):
     def setUp(self):
@@ -704,6 +717,16 @@ class WaitTests(AgentReviewTestCase):
         self.assertEqual(notification[2], f"Agent review of {self.card.ref} done")
         self.assertNotIn("agent_review", self.records()[self.card.ref])
         self.assertEqual(self.calls("plugin", "action", "invoke"), [])
+
+    def test_the_reviewers_cost_stays_on_the_card_after_its_pane_closes(self):
+        result = self.request()
+        self.fake.cost_agents = [cost_agent("w9:p1", "$1.00"), cost_agent(result["pane_id"], "$0.40", "r1", "codex")]
+        self.assertEqual(self.wait(), 0)
+        self.assertEqual(self.calls("pane", "close"), [["pane", "close", result["pane_id"]]])
+        self.assertEqual(self.fake.cost_agents, [cost_agent("w9:p1", "$1.00")])
+        ledger = costs.read(self.config, self.card.ref)
+        self.assertEqual([s["pane"] for s in ledger["sessions"]], ["w9:p1", result["pane_id"]])
+        self.assertEqual(costs.total(ledger), (1.4, 2))
 
     def test_the_log_counts_problems_and_questions_but_not_limits(self):
         self.fake.findings = findings_text(

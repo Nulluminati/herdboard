@@ -11,6 +11,7 @@ from unittest.mock import patch
 from herdboard import activity, merge, pi_extensions, pr_write, sandbox, start
 from herdboard.agent_review import reviewer_arguments
 from support.herdboard_agent_review import ReviewerHerdr
+from support.herdboard_costs import before, mark_captures
 from support.herdboard_merge import PullRequestTestCase
 
 PR_TEXT = "fix: keep sessions for 30 minutes\n\n## Why\nSessions ended too soon.\n"
@@ -303,11 +304,12 @@ class RequestTests(PrWriteTestCase):
         def broken(arguments, log):
             raise OSError("no python")
 
-        with patch.object(pr_write, "start_worker", broken):
+        with patch.object(pr_write, "start_worker", broken), mark_captures(self.fake.calls):
             with self.assertRaises(merge.MergeError) as raised:
                 self.merger.merge(self.card.ref, mode="pr")
         self.assertEqual(raised.exception.code, "worker_failed")
         self.assertEqual(len(self.calls("pane", "close")), 1)
+        self.assertTrue(before(self.fake.calls, ["cost", "capture", self.card.ref], ["pane", "close"]))
         self.assertNotIn("pr_write", self.records()[self.card.ref])
 
     def test_the_board_shows_that_the_description_is_written(self):
@@ -347,8 +349,10 @@ class WaitTests(PrWriteTestCase):
     def test_a_writer_agent_pane_closes_after_it_writes(self):
         self.fake.agent = False
         result = self.request()
-        self.assertEqual(self.wait(), 0)
+        with mark_captures(self.fake.calls):
+            self.assertEqual(self.wait(), 0)
         self.assertEqual(self.calls("pane", "close"), [["pane", "close", result["pane_id"]]])
+        self.assertTrue(before(self.fake.calls, ["cost", "capture", self.card.ref], ["pane", "close"]))
         self.assertIsNone(self.fake.prompted)
         self.assertEqual(len(self.created()), 1)
 

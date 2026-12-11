@@ -51,6 +51,8 @@ class ReviewerHerdr(GitHerdr):
             return self.reply(argv, {"pane": {"pane_id": pane}})
         if operation == "pane close":
             self.calls.append(args)
+            # Herdr forgets a pane's tokens when it closes.
+            self.cost_agents = [a for a in self.cost_agents if a["pane_id"] != args[2]]
             for panes in self.panes.values():
                 if args[2] in panes:
                     panes.remove(args[2])

@@ -13,7 +13,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import activity, attachments, automations, pi_extensions
+from . import activity, attachments, automations, costs, pi_extensions
 from . import plan as plan_module
 from .agent_review import start_worker
 from .brief import _one_line
@@ -350,6 +350,9 @@ def _git_status(worktree: Path) -> str | None:
 def _clean_up(store, ref: str, record: dict) -> None:
     """Close the planner's workspace, and remove a clean temporary worktree and its branch."""
     workspace = record.get("workspace_id")
+    if workspace:
+        # Herdr loses the planner's cost token with the workspace.
+        costs.capture(store, ref, workspace=workspace)
     if record.get("repoless"):
         if workspace:
             herdr("workspace", "close", workspace, tolerated=("workspace_not_found",))
@@ -410,6 +413,7 @@ def wait(store, ref: str, pane: str) -> int:
             if isinstance(still, dict):
                 # A later planner started after this one ended, in the same worktree or folder.
                 if record.get("repoless") and record.get("workspace_id") not in (None, still.get("workspace_id")):
+                    costs.capture(store, ref, workspace=record["workspace_id"])
                     herdr("workspace", "close", record["workspace_id"], tolerated=("workspace_not_found",))
                 activity.append(store, ref, f"A later planner uses {record['worktree_path']}; it stays.", "herdboard")
                 return code

@@ -18,7 +18,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import activity, hooks, mockup, pr_write, restore
+from . import activity, costs, hooks, mockup, pr_write, restore
 from .config import thinking_levels
 from .factory import factory_running
 from .linear_cards import LINEAR_REF, issue_card
@@ -798,6 +798,8 @@ class Merger:
         present = worktree is not None and worktree.exists()
         if present and _dirty(worktree):
             raise MergeError(f"{worktree} has uncommitted changes. Commit or remove them first.", "worktree_dirty")
+        # Herdr loses the cost tokens with the card's panes.
+        costs.capture(self.store, ref, start_record=record)
         close_review_pane(ref)
         if present:
             self._remove_worktree(record, worktree)
@@ -813,6 +815,7 @@ class Merger:
         elif exists:
             activity.append(self.store, ref, f"Branch {branch} kept: it is not merged.", "herdboard")
         self._done(card, ref)
+        self._log_cost(ref)
         activity.append(self.store, ref, "Finished.", "herdboard")
         # Read before the start record goes: a Linear issue's board comes from it.
         place = hooks.place(self.store, ref)
@@ -839,6 +842,8 @@ class Merger:
                 "Check the folder, then remove the record by hand.",
                 "io",
             )
+        # Herdr loses the cost tokens with the card's workspace.
+        costs.capture(self.store, ref, start_record=record)
         close_review_pane(ref)
         if record.get("workspace_id"):
             herdr("workspace", "close", record["workspace_id"], tolerated=("workspace_not_found",))
@@ -851,6 +856,7 @@ class Merger:
             except OSError as error:
                 raise MergeError(f"{folder}: cannot remove the card folder: {error}", "io") from error
         self._done(card, ref)
+        self._log_cost(ref)
         activity.append(self.store, ref, "Finished.", "herdboard")
         # Read before the start record goes: a Linear issue's board comes from it.
         place = hooks.place(self.store, ref)
@@ -860,6 +866,13 @@ class Merger:
             _write(state_dir() / "starts.json", records)
         hooks.fire(self.store, "card.finished", ref, **place, mode=record.get("mode") or REPOLESS)
         return {"worktree_removed": True, "branch_deleted": False, "mode": record.get("mode") or REPOLESS}
+
+    def _log_cost(self, ref):
+        """Log the card's total agent cost, when one is recorded."""
+        amount, count = costs.total(costs.read(self.config, ref))
+        if count:
+            sessions = f"{count} session{'' if count == 1 else 's'}"
+            activity.append(self.store, ref, f"Total cost: {costs.label(amount)} ({sessions}).", "herdboard")
 
     def _remove_worktree(self, record, worktree):
         try:

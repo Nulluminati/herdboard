@@ -16,7 +16,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import activity, attachments, findings, pi_extensions, sandbox
+from . import activity, attachments, costs, findings, pi_extensions, sandbox
 from . import start as start_module
 from .config import AGENTS, THINKING_LEVELS, paired_model, thinking_levels
 from .model import HerdboardError
@@ -440,6 +440,7 @@ class AgentReviewer(Reviewer):
             start_worker([*config, "review-wait", ref, "--folder", str(folder)], folder / "worker.log")
         except OSError as error:
             # Without the worker nobody closes the reviewer, and its record would block the next review.
+            costs.capture(self.store, ref)
             herdr("pane", "close", pane, tolerated=("pane_not_found",))
             _forget(ref, folder)
             activity.append(self.store, ref, f"Agent review failed: the worker did not start: {error}", "herdboard")
@@ -587,6 +588,8 @@ def wait(store, ref, folder: Path, writer=None, config_file: Path | None = None)
         error = None
     except HerdboardError as failure:
         found, error = None, failure
+    # Herdr loses the reviewer's cost token with its pane.
+    costs.capture(store, ref)
     try:
         herdr("pane", "close", pane, tolerated=("pane_not_found",))
     except HerdboardError as failure:

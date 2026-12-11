@@ -27,6 +27,7 @@ from herdboard.identity import repo_identity
 from herdboard.store import Store
 from support.git_env import isolated
 from support.herdboard_cli import CliTestCase
+from support.herdboard_costs import before, mark_captures
 from support.herdboard_plan import PlanHerdr
 
 
@@ -479,8 +480,10 @@ class RequestTests(PlanTestCase):
             return original(argv, timeout)
 
         with patch.object(start, "command", failing), self.assertRaises(start.StartError):
-            self.planner.plan(self.card.ref)
+            with mark_captures(self.fake.calls):
+                self.planner.plan(self.card.ref)
         self.assertEqual(self.fake.find("pane", "close"), [["pane", "close", "w1:p7"]])
+        self.assertTrue(before(self.fake.calls, ["cost", "capture", self.card.ref], ["pane", "close"]))
         self.assertFalse((start.state_dir() / "plans.json").exists())
         self.assertEqual(self.workers, [])
         record = self.record()

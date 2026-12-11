@@ -22,7 +22,7 @@ import traceback
 from dataclasses import replace
 from pathlib import Path
 
-from . import activity, attachments, findings, hooks, verification
+from . import activity, attachments, costs, findings, hooks, verification
 from . import start as start_module
 from .agent_review import (
     REVIEW_COMMAND_RULES,
@@ -239,7 +239,7 @@ def signal_ready(ref, store=None) -> dict | None:
         records = _read(path)
         records[key] = record
         _write(path, records)
-    _close(panes)
+    _close(panes, store, ref)
     if store is not None:
         try:
             activity.append(store, ref, "Factory stopped: its worker is gone.", "herdboard")
@@ -254,7 +254,7 @@ def stop(store, ref) -> dict:
     if not state or state.get("status") not in ACTIVE:
         raise FactoryError(f"No factory run of {ref} runs", "not_running")
     update(ref, Path(state["folder"]), status="stopped")
-    _close(state.get("panes") or [])
+    _close(state.get("panes") or [], store, ref)
     activity.append(store, ref, "Factory stopped by the user.", "herdboard")
     # The worker then ends without `_end`, so the run's end fires here.
     _fire_done(store, ref, status="stopped")
@@ -267,14 +267,14 @@ def stop(store, ref) -> dict:
     }
 
 
-def end_for_restart(ref) -> dict | None:
+def end_for_restart(ref, store=None) -> dict | None:
     """End the card's run before a restart: an active run is marked stopped and its reviewer panes close.
 
     Its worker then ends at its next check. Unlike `stop`, it logs nothing. Returns the old state."""
     state = factory_state(ref)
     if state and state.get("status") in ACTIVE:
         update(ref, Path(state["folder"]), status="stopped")
-        _close(state.get("panes") or [])
+        _close(state.get("panes") or [], store, ref)
     return state
 
 
@@ -290,8 +290,12 @@ def pre_policy_message(ref) -> str:
     )
 
 
-def _close(panes) -> None:
-    for pane in filter(None, panes):
+def _close(panes, store=None, ref=None) -> None:
+    """Close reviewer panes. With `store`, record the card's cost first: Herdr loses it with the panes."""
+    panes = list(filter(None, panes))
+    if panes and store is not None and ref is not None:
+        costs.capture(store, ref)
+    for pane in panes:
         try:
             herdr("pane", "close", pane, tolerated=("pane_not_found",))
         except HerdboardError as error:
@@ -470,7 +474,7 @@ def wait_round(ref, state_folder: Path, review: dict, store=None) -> dict:
     while True:
         stopped = _cancelled(store, ref, state_folder)
         if stopped is not None:
-            _close([entry["pane_id"] for entry in reviewers])
+            _close([entry["pane_id"] for entry in reviewers], store, ref)
             return stopped
         if not pending:
             break
@@ -491,7 +495,7 @@ def wait_round(ref, state_folder: Path, review: dict, store=None) -> dict:
             pending = {}
         if pending:
             time.sleep(POLL_SECONDS)
-    _close([entry["pane_id"] for entry in reviewers])
+    _close([entry["pane_id"] for entry in reviewers], store, ref)
     update(ref, state_folder, panes=[])
     lenses, counts = {}, {}
     for entry in reviewers:
@@ -926,7 +930,7 @@ def run_approver(store, ref, record, card, writer=None, config_file: Path | None
     while True:
         stopped = _cancelled(store, ref, folder)
         if stopped is not None:
-            _close([pane])
+            _close([pane], store, ref)
             return stopped
         result = watch.poll()
         if result is True:
@@ -938,7 +942,7 @@ def run_approver(store, ref, record, card, writer=None, config_file: Path | None
             error = f"The {kind} approver did not finish in {REVIEW_TIMEOUT_SECONDS // 60} minutes."
             break
         time.sleep(POLL_SECONDS)
-    _close([pane])
+    _close([pane], store, ref)
     update(ref, folder, panes=[])
     if error is not None:
         return {"stopped": False, "error": error}
@@ -1017,7 +1021,7 @@ def _end(
     `verdict` is the approver's verdict of a done run; `failed` marks a stop by an error."""
     state = factory_state(ref)
     if state and Path(state["folder"]) == folder:
-        _close(state.get("panes") or [])
+        _close(state.get("panes") or [], store, ref)
     if status == "done":
         # The card can end while the run works; then it must not move back to Review.
         reason = _stop_reason(store, ref, folder)[0]
@@ -1084,7 +1088,7 @@ def wait(store, ref, folder: Path, writer=None, config_file: Path | None = None)
     while True:
         reason, record, card = _stop_reason(store, ref, folder, linear_card)
         if reason == "stopped":
-            _close((record.get("factory") or {}).get("panes") or [])
+            _close((record.get("factory") or {}).get("panes") or [], store, ref)
             return 1
         if reason is not None:
             if record is None:

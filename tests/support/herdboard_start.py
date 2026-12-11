@@ -13,6 +13,8 @@ class FakeHerdr:
         self.branches = {}
         self.closed = set()
         self.created = 0
+        # Further `agent list` entries, such as agent panes with cost tokens.
+        self.cost_agents = []
 
     def __call__(self, argv, timeout=120):
         args = argv[1:]
@@ -33,7 +35,8 @@ class FakeHerdr:
                 ]
             }
         elif operation == "agent list":
-            result = {"agents": [{"name": None, "pane_id": "w9:p1", "workspace_id": "w9"}] if self.agent else []}
+            agents = [{"name": None, "pane_id": "w9:p1", "workspace_id": "w9"}] if self.agent else []
+            result = {"agents": agents + self.cost_agents}
         elif operation == "worktree list":
             result = {"worktrees": self.worktrees}
         elif operation in ("worktree create", "worktree open"):

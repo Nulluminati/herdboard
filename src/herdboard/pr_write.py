@@ -16,7 +16,7 @@ import time
 import traceback
 from pathlib import Path
 
-from . import activity, merge, pi_extensions
+from . import activity, costs, merge, pi_extensions
 from . import start as start_module
 from .agent_review import _notify, _reviewer_status, reviewer_arguments, start_worker
 from .config import thinking_levels
@@ -209,6 +209,7 @@ def request(merger, card, ref, key, record, worktree: Path, base: str, rewrite_u
     except OSError as error:
         # Without the worker nobody closes the writer, and its record would block the next request.
         if own:
+            costs.capture(merger.store, ref)
             herdr("pane", "close", pane, tolerated=("pane_not_found",))
         _settle(ref)
         activity.append(merger.store, ref, f"PR not opened: the worker did not start: {error}", "herdboard")
@@ -346,6 +347,8 @@ def wait(store, ref, folder: Path, writer=None, config_file: Path | None = None)
     except (HerdboardError, OSError, subprocess.TimeoutExpired) as failure:
         error = failure
     if data["own_pane"]:
+        # Herdr loses the writer's cost token with its pane.
+        costs.capture(store, ref)
         try:
             herdr("pane", "close", pane, tolerated=("pane_not_found",))
         except HerdboardError as failure:

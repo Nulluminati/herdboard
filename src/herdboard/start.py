@@ -19,7 +19,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import attachments, pi_extensions, verification
+from . import attachments, costs, pi_extensions, verification
 from .activity import LOG_REF, record_pane_agent
 from .activity import append as activity_append
 from .brief import agent_message, brief_text, card_token
@@ -1405,7 +1405,7 @@ class Starter:
                     f"in its pane, then run `herdboard start {card.ref} --factory{preset}`.",
                     "builder_folder_missing",
                 )
-            old = factory_module.end_for_restart(card.ref) or record["factory"]
+            old = factory_module.end_for_restart(card.ref, self.store) or record["factory"]
             key, record = find_record(card.ref)
             record["factory"] = factory_module.new_state(key, run, *verified)
             state_path = state_dir() / "starts.json"
@@ -1645,6 +1645,8 @@ class Starter:
         except HerdboardError:
             pass
         if workspace:
+            # Herdr loses the planner's cost token with the workspace.
+            costs.capture(self.store, ref, workspace=workspace)
             try:
                 herdr("workspace", "close", workspace, tolerated=("workspace_not_found",))
             except HerdboardError:

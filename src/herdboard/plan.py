@@ -16,7 +16,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import activity, attachments, pi_extensions, restore
+from . import activity, attachments, costs, pi_extensions, restore
 from . import start as start_module
 from .agent_review import _reviewer_status, start_worker
 from .brief import _one_line
@@ -447,6 +447,7 @@ class Planner:
                 activity.record_pane_agent(pane, kind)
             except HerdboardError:
                 # Only the plan pane closes: the worktree and its workspace stay for the work.
+                costs.capture(self.store, ref)
                 herdr("pane", "close", pane, tolerated=("pane_not_found",))
                 raise
             start_module.open_details_pane(ref, pane, self.config, self.config_file)

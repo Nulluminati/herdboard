@@ -8,9 +8,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from herdboard import merge, mockup, pr_write, restore, start
+from herdboard import costs, merge, mockup, pr_write, restore, start
 from herdboard.model import HerdboardError
 from support.herdboard_cli import CliTestCase
+from support.herdboard_costs import before, cost_agent, mark_captures
 from support.herdboard_merge import MergeTestCase, PullRequestTestCase
 
 
@@ -320,6 +321,26 @@ class FinishTests(MergeTestCase):
         review.Reviewer(self.store, self.repo).review(self.card.ref)
         self.merger.finish(self.card.ref, force=True)
         self.assertEqual(self.calls("plugin", "pane", "close"), [["plugin", "pane", "close", "w9:p2:hunk"]])
+
+    def test_finish_logs_the_total_cost_before_finished(self):
+        self.started()
+        self.fake.cost_agents = [cost_agent("w9:p1", "$1.25"), cost_agent("w9:p2", "$2.96", "s2", "pi")]
+        self.merger.finish(self.card.ref, force=True)
+        log = self.log()
+        self.assertEqual(log[-2:], ["Total cost: $4.21 (2 sessions).", "Finished."])
+        self.assertEqual(costs.total(costs.read(self.config, self.card.ref)), (4.21, 2))
+
+    def test_finish_records_the_cost_before_it_removes_the_worktree(self):
+        self.started()
+        with mark_captures(self.fake.calls):
+            self.merger.finish(self.card.ref, force=True)
+        self.assertTrue(before(self.fake.calls, ["cost", "capture", self.card.ref], ["worktree", "remove"]))
+
+    def test_finish_without_a_cost_logs_no_cost(self):
+        self.started()
+        self.merger.finish(self.card.ref, force=True)
+        self.assertFalse(any(entry.startswith("Total cost") for entry in self.log()))
+        self.assertEqual(self.log()[-1], "Finished.")
 
     def test_finish_drops_the_restore_records_of_the_workspace(self):
         self.started()
@@ -1343,6 +1364,13 @@ class NoRepositoryFinishTests(MergeTestCase):
         self.assertEqual(card.column, "Done")
         self.assertEqual(self.records(), {})
         self.assertIn("Finished.", self.log())
+
+    def test_finish_records_the_cost_before_it_closes_the_workspace_and_logs_it(self):
+        costs.record(self.store, self.card.ref, [cost_agent("x1:p1", "$0.50")])
+        with mark_captures(self.fake.calls):
+            self.merger.finish(self.card.ref)
+        self.assertTrue(before(self.fake.calls, ["cost", "capture", self.card.ref], ["workspace", "close"]))
+        self.assertEqual(self.log()[-2:], ["Total cost: $0.50 (1 session).", "Finished."])
 
     def test_finish_removes_the_mockup_drafts_of_a_repoless_card(self):
         mockup.drafts_dir(self.card.ref).mkdir(parents=True)

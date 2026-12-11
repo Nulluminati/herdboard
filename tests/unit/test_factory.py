@@ -9,12 +9,13 @@ import re
 from pathlib import Path
 from unittest.mock import MagicMock, call, patch
 
-from herdboard import activity, agent_review, attachments, factory, pi_extensions, prompts, start, verification
+from herdboard import activity, agent_review, attachments, costs, factory, pi_extensions, prompts, start, verification
 from herdboard.config import Config
 from herdboard.linear_states import refuse
 from herdboard.model import HerdboardError
 from support.herdboard_agent_review import NO_FINDINGS, findings_text
 from support.herdboard_cli import CliTestCase
+from support.herdboard_costs import captured_before_each_close, cost_agent, mark_captures
 from support.herdboard_merge import GitHerdr, MergeTestCase
 from support.herdboard_verification import CONTRACT, approval, contract, result, write_report
 from support.herdboard_verification import plan as verified_plan
@@ -584,6 +585,18 @@ class RoundTests(FactoryTestCase):
         self.assertTrue({entry["pane_id"] for entry in review["reviewers"]} <= closed)
         self.assertEqual(self.state()["panes"], [])
 
+    def test_wait_round_records_the_reviewers_cost_before_their_panes_close(self):
+        self.write_plan(verified_plan(lenses="security, code"))
+        self.start_factory()
+        self.commit(self.worktree, "a.txt", "a\n", "feat: a")
+        review = factory.run_round(self.store, self.card.ref, self.record(), self.card, 1)
+        panes = [entry["pane_id"] for entry in review["reviewers"]]
+        self.fake.cost_agents = [cost_agent(pane, "$0.50", pane) for pane in panes]
+        with mark_captures(self.fake.calls, real=True):
+            factory.wait_round(self.card.ref, self.folder, review, self.store)
+        self.assertTrue(captured_before_each_close(self.fake.calls))
+        self.assertEqual(costs.total(costs.read(self.config, self.card.ref)), (1.0, 2))
+
     def test_a_lens_that_wrote_its_findings_keeps_them_when_the_round_times_out(self):
         self.write_plan(verified_plan(lenses="security, code"))
         self.start_factory()
@@ -960,6 +973,24 @@ class WorkerTests(FactoryTestCase):
         self.assertEqual(self.wait(), 0, self.errors.getvalue())
         self.assertEqual(self.columns, ["In progress"] * 3)
         self.assertEqual(self.store.show(self.card.ref).column, "Review")
+
+    def test_a_run_records_the_cost_before_each_reviewer_or_approver_close(self):
+        self.fake.findings["code"] = BUG
+        self.builder_fixes()
+        with mark_captures(self.fake.calls):
+            self.assertEqual(self.wait(), 0, self.errors.getvalue())
+        self.assertTrue(captured_before_each_close(self.fake.calls))
+
+    def test_close_records_the_cost_only_with_a_store_and_panes(self):
+        with mark_captures(self.fake.calls):
+            factory._close(["w9:p7"])
+            factory._close([], self.store, self.card.ref)
+            factory._close(["w9:p8"], self.store, self.card.ref)
+        marks = [c for c in self.fake.calls if c[:1] == ["cost"] or c[:2] == ["pane", "close"]]
+        self.assertEqual(
+            marks,
+            [["pane", "close", "w9:p7"], ["cost", "capture", self.card.ref], ["pane", "close", "w9:p8"]],
+        )
 
     def test_an_unexpected_error_ends_the_run_and_closes_the_reviewers(self):
         with patch.object(factory, "wait_round", side_effect=KeyError("lens")):

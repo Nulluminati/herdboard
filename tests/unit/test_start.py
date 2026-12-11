@@ -15,6 +15,7 @@ from herdboard.identity import repo_identity
 from herdboard.store import Store
 from support.git_env import isolated
 from support.herdboard_cli import CliTestCase
+from support.herdboard_costs import before, mark_captures
 from support.herdboard_start import FakeHerdr
 from support.paths import ROOT
 
@@ -1608,6 +1609,11 @@ class NewRepositoryStartTests(unittest.TestCase):
         record = json.loads((start.state_dir() / "starts.json").read_text())[self.card.ref]
         self.assertEqual(record["mode"], "repo")
         self.assertTrue(Path(record["worktree_path"]).exists())
+
+    def test_leaving_the_card_folder_records_the_cost_before_its_workspace_closes(self):
+        with mark_captures(self.fake.calls):
+            self.starter._forget_card_folder(self.card.ref, {"workspace_id": "x5", "pane_id": "x5:p1"})
+        self.assertTrue(before(self.fake.calls, ["cost", "capture", self.card.ref], ["workspace", "close", "x5"]))
 
     def test_a_new_repository_board_merges_locally_even_with_global_pr(self):
         self.store.config.merge = "pr"
