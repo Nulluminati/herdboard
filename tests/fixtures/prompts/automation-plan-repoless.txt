@@ -1,0 +1,52 @@
+# Plan automation: Sort the inbox
+
+Plan herdboard automation `a8` with the user. You do not do the work. The automation runs unattended: at each due time (`daily`), herdboard adds a new card to board `inbox` and starts an agent on it, with your plan in its brief. That agent does not see this conversation, and no user is there to answer its questions.
+
+- Working folder: `/work/acme-shop/a7-plan`. The automation has no repository. Ask the user what the plan needs. Do not commit anything.
+- The plan: `/todos/automations/a7/attachments/plan.md`
+- Attachments: `/todos/automations/a7/attachments`. herdboard copies every file there to each spawned card.
+
+## Details
+
+None. The title is the whole task.
+
+## Activity log
+
+- 2026-12-01 10:00 · herdboard · Planning started: claude.
+- 2026-12-01 10:30 · claude · Chose server checks.
+	The client only shows.
+
+## How to plan
+
+1. Read the automation, its attachments and the code that the work touches. Find the facts in the repository yourself; ask the user only for decisions.
+2. Make a list of the unknowns: unclear behavior, choices between approaches, edge cases, limits.
+3. Ask the user about them. Ask a few questions at a time. Give the options and recommend one. Ask a question that depends on another answer in a later round.
+4. Write the plan for an agent that works alone. Name each check, each command and when to stop. Say what the agent does when something is unclear: it logs the question on its card and moves the card to Review. Do not invent an answer to a required decision: write it in the plan, or tell the agent to stop at it.
+5. Tell the user when the plan is saved. herdboard records each save in the automation's log.
+
+Write the plan to `/todos/automations/a7/attachments/plan.md` and to no other file. Do not change the automation: its title, details and schedule are the user's text.
+Read the automation again with `herdboard --json automation list`.
+
+## Plan format
+
+Write for an agent that has not seen this conversation. Be specific: name files, functions and commands.
+
+    # Plan: <title>
+
+    ## Goal
+    What the work achieves, and for whom. Two or three sentences.
+
+    ## Decisions
+    - Each decision the user made, and why.
+
+    ## Steps
+    1. One bounded change per step, with the files or modules it touches.
+
+    ## Testing
+    The tests to write, and how to check the change by hand.
+
+    ## Out of scope
+    What the work does not do.
+
+    ## Open questions
+    What is still unknown. Write "None." when nothing is.

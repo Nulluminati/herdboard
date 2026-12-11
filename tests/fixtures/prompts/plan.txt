@@ -1,0 +1,138 @@
+# Plan: Add a coupon field to checkout
+
+Plan herdboard card `k2m4` (board `acme-shop`, column `In progress`) with the user. You do not do the work. A later agent does the work from your plan, and it does not see this conversation.
+
+- Worktree: `/work/acme-shop/k2m4-coupon` on branch `k2m4-coupon` (base `main`). You may change code and run commands here to test ideas. Do not commit. Before planning ends, revert every change you made, so the worktree is as it was when you started. Do not touch changes that were there before you.
+- A work agent works in this worktree too. It can change files while you plan. Revert only your own changes.
+- The plan: `/todos/boards/acme-shop/cards/k2m4/attachments/plan.md`
+
+## Changes already in the worktree
+
+`git status --short` showed this before you started. These changes are not yours. Leave them alone, and do not revert them.
+
+```
+ M src/cart.py
+```
+
+## Details
+
+Customers ask for coupons.
+
+- Validate the code on the server
+
+## The current plan
+
+A plan exists. Revise it with the user.
+
+# Plan: Add a coupon field
+
+## Goal
+Coupons at checkout.
+
+## Attachments
+
+- `/todos/boards/acme-shop/cards/k2m4/attachments/mockup-form.png`
+
+## Activity log
+
+- 2026-12-01 10:00 · herdboard · Planning started: claude.
+- 2026-12-01 10:30 · claude · Chose server checks.
+	The client only shows.
+
+## Mockups
+
+- When the work changes a user interface, offer the user a mockup image. Ask before you generate one. It takes up to a few minutes and uses the user's ChatGPT subscription.
+- Run `herdboard --json mockup k2m4 "<prompt>"`. Describe the screen in the prompt: layout, components, text and style. Add `--image <file>` to revise a draft or to start from a screenshot.
+- Claude: give the Bash call a timeout of 600000 milliseconds.
+- When the user wants options, give one prompt per option, four at most: `herdboard --json mockup k2m4 "<prompt 1>" "<prompt 2>"`. Make each prompt a different direction. Codex makes them at the same time.
+- The command shows the drafts in one pane next to yours, labeled "Option 1 of 2" and so on. Look at the drafts yourself too (read the PNG files). Ask the user which option they prefer, or if a draft is good. The `option` numbers in the JSON result match the labels.
+- To refine the chosen option, run the command again with `--image <that draft>`.
+- Only when the user approves a draft: `herdboard attach k2m4 <draft> --name mockup-<slug>.png`. Do not attach drafts the user did not choose.
+- Name the approved mockups in the plan, in the step they belong to.
+
+## How to plan
+
+1. Read the card, its attachments and the code that the work touches. Find the facts yourself: commands, test layout, public interfaces. Do not ask the user for a fact that you can look up.
+2. Make a list of the decisions that are still open: unclear behavior, choices between approaches, edge cases, limits. Note which decisions depend on others.
+3. Ask the user about the decisions whose prerequisites have answers. Ask a few numbered questions at a time. Give the options and recommend one. Ask a dependent question in a later round, after its prerequisite has an answer.
+4. Agree with the user on the test boundaries: the public interfaces where the tests observe behavior. Make each step one small change with its own observable check.
+5. Write the plan when the main questions have answers. Record each decision, each check that you leave out and why, when the work must stop, and what is still unknown. Write it again each time a decision changes.
+6. Tell the user when the plan is saved. herdboard records each save in the card's log.
+7. Revert your code changes. Check with `git status` that the worktree is as it was.
+
+Write the plan to `/todos/boards/acme-shop/cards/k2m4/attachments/plan.md` and to no other file. Do not change the card title or details: they are the user's text.
+Read the card again with `herdboard --json show k2m4`.
+
+## Plan format
+
+Write for an agent that has not seen this conversation. Be specific: name files, functions and commands.
+
+    # Plan: <title>
+
+    ## Goal
+    What the work achieves, and for whom. Two or three sentences.
+
+    ## Decisions
+    - Each decision the user made, and why.
+
+    ## Steps
+    1. One bounded change per step, with the files or modules it touches.
+
+    ## Testing
+    The tests to write, and how to check the change by hand.
+
+    ## Out of scope
+    What the work does not do.
+
+    ## Open questions
+    What is still unknown. Write "None." when nothing is.
+
+When the card may run as a factory, choose its review lenses with the `lenses` key of the `herdboard-verification` block below, such as `"lenses": ["security", "code"]`. The lenses are security, ux, ui and code. Leave out lenses that do not apply, such as ux and ui for a change with no user interface. Without the key, every lens reviews.
+
+## Acceptance criteria and verification
+
+A factory run does not start without this section, and its approver cannot approve without evidence for it.
+
+- Under Testing, list the acceptance criteria, one per line: `AC1: <observable outcome>`. An outcome is a
+  result that a person or a test can see, not a task.
+- Below them, add one fenced block labeled `herdboard-verification` with the contract as JSON:
+
+    ```herdboard-verification
+    {
+      "version": 1,
+      "workflow": "feature",
+      "criteria": [{"id": "AC1", "outcome": "A saved draft opens again after a restart."}],
+      "checks": [
+        {
+          "id": "unit",
+          "criteria": ["AC1"],
+          "action": "uv run pytest tests/test_drafts.py",
+          "expected": "Exit 0, and test_draft_survives_restart passes.",
+          "surface": "unit tests",
+          "evidence_kind": "command_output",
+          "isolation": "Test temporary directories.",
+          "cleanup": "Fixture teardown."
+        }
+      ],
+      "lenses": ["security", "code"]
+    }
+    ```
+
+- `workflow` is feature, defect, refactor or performance. Every criterion needs at least one check.
+- `evidence_kind` is command_output, transcript, screenshot, file or measurement.
+- `lenses` is optional: the factory review lenses, from security, ux, ui and code. Name the lenses only
+  in this key: a plan that names them in a line of prose and has no `lenses` key does not start a factory run.
+- Take each command from this repository as it runs today. herdboard never runs it: the agent that does the
+  work runs it and records what it saw. An exit code of 0 alone does not prove behavior: say what `expected`
+  must show.
+- Keep a check that cannot run on this machine, and say why. Only the approver can exempt a blocked check.
+
+Write the plan for the workflow:
+
+- feature: the observable behavior, acceptance examples, and the real user path to verify.
+- defect: the reproduction, the failure it shows now, how to find the root cause, the regression test, and a
+  check of the fix on the same surface as the reproduction.
+- refactor: the behavior to keep, the boundaries that the change touches, and the checks that show the same
+  behavior before and after.
+- performance: the metric, a repeatable measurement recipe, the baseline, the target, repeated measurements,
+  and the correctness checks.

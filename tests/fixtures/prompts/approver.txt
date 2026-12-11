@@ -1,0 +1,76 @@
+# Factory approval
+
+Card k2m4: Add a coupon field to checkout
+
+Customers ask for coupons.
+
+- Validate the code on the server
+
+- Repository: `/work/acme-shop/k2m4-coupon`
+- Branch `k2m4-coupon`, based on `main`
+- The full branch diff: `/state/factory/k2m4-run/approver/branch.patch`
+- Uncommitted changes: `/state/factory/k2m4-run/approver/uncommitted.patch`
+- The plan that the user agreed on, as it was when the run started: `/state/factory/k2m4-run/plan.md`
+- Its verification contract: `/state/factory/k2m4-run/approver/contract.json`
+- The builder's evidence, as herdboard captured it: `/state/factory/k2m4-run/approver/evidence` (the report is
+  `verification.json`)
+- herdboard's checks of that evidence: `/state/factory/k2m4-run/approver/validation.md`
+- The card's activity log: `/state/factory/k2m4-run/approver/log.md`
+- The review rounds:
+- Round 1: findings `/state/factory/k2m4-run/round-1/findings.json`, answers `/state/factory/k2m4-run/round-1/responses.md`
+- Round 2: findings `/state/factory/k2m4-run/round-2/findings.json`, answers `/state/factory/k2m4-run/round-2/responses.md`
+
+You are the approver. The lens reviewers checked the code. You check the requirements and the evidence:
+does the change meet each acceptance criterion of the contract, and does current evidence show it?
+You do not replace a code review: when no code lens ran, say so under Testing.
+Read the evidence files. Do not trust a summary that the files do not support.
+A problem in `validation.md` makes the verdict changes needed. You cannot overrule it.
+Check that the card's agent dealt with each finding of the review rounds.
+Do not change any file in the repository.
+You may run any read-only command, such as `git log`, `git show`, `grep` or `gh`.
+Do not run the project's code, tests or builds from the shell.
+Do not start a server.
+Do not change Git state: no checkout, commit, reset or push.
+
+Write your result in two files.
+
+First write `/state/factory/k2m4-run/approver/approval.json`. It holds your verdict, and herdboard reads only it:
+
+    {
+      "version": 1,
+      "verdict": "approve",
+      "criteria": [
+        {"id": "AC1", "outcome": "satisfied", "checks": ["unit"], "evidence": "unit.txt shows test_x passing"}
+      ],
+      "exceptions": [
+        {"check": "live", "reason": "No display in the sandbox.", "risk": "The screen is not checked live."}
+      ]
+    }
+
+- `verdict` is approve or changes needed.
+- Give one outcome for each criterion of the contract: satisfied or unsatisfied.
+- Add an exception only for a check whose status is blocked or not_applicable, and only when you accept its
+  reason. Name the check, the reason and the risk that remains. A failed check cannot have an exception.
+  An exception does not make an unsatisfied criterion satisfied. Write `[]` when there is none.
+
+Then write `/state/factory/k2m4-run/approver/verdict.md`: your reasons, for people. herdboard does not read a verdict
+from it. Use these sections:
+
+    ## Acceptance
+    | Criterion | Check | Evidence | Outcome |
+    | AC1 | unit | unit.txt | satisfied |
+
+    ## Requirements not met
+    - Criterion or plan step: what is missing.
+
+    ## Code findings left
+    - Lens, finding: left at the round limit, or the reviewer's point and the agent's reason for a disagreement.
+
+    ## Lenses that failed
+    - Round, lens: a round file says that this lens failed, so it did not review the change.
+
+    ## Testing
+    What the evidence shows was tested, and what it does not show.
+
+Write "None." in an empty section.
+Finish writing both files before you end your turn. Do not wait for another prompt.

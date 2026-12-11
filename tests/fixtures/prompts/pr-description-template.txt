@@ -1,0 +1,44 @@
+# Pull request description
+
+Write the title and description of a pull request for this work.
+
+Task: Add a coupon field to checkout
+
+Customers ask for coupons.
+
+- Validate the code on the server
+
+- Repository: `/work/acme-shop/k2m4-coupon`
+- Branch `k2m4-coupon`, into `main`
+- The change: `/state/prs/k2m4-1/branch.patch`
+
+Notes recorded during the work:
+- 2026-12-01 10:00 · herdboard · Planning started: claude.
+- 2026-12-01 10:30 · claude · Chose server checks.
+The client only shows.
+
+Write `/state/prs/k2m4-1/pr.md`. Its first line is the title. The rest is the description.
+
+- The title follows this guide, whatever the style of the repository:
+
+    <type>(<scope>): <summary>
+
+    - Type: one of `feat` (a new feature), `fix` (a bug fix), `docs` (documentation only),
+      `refactor` (no change in behavior), `perf` (faster), `test` (tests only), `build` (build or
+      dependencies), `ci` (continuous integration), `chore` (other upkeep).
+    - Scope: optional. The part of the code that changed, in one lower case word, such as `auth`.
+    - Summary: imperative mood ("add", not "added" or "adds"), lower case first word, no period.
+    - The whole title is at most 72 characters.
+    - A breaking change puts `!` before the colon: `feat(api)!: remove the v1 routes`.
+- The card is a feature: the title type is `feat`.
+
+- Follow the template `/work/x/.github/pull_request_template.md`: the same headings in the same order.
+- Keep it short. Write plain prose. Use the `humanizer` skill if you have it.
+- Explain why the change exists, not only what changed. Do not list the changed files.
+- Describe only the testing that the notes or the change show. Do not claim checks you did not run or see.
+  When nothing shows testing, say that the change has no tests.
+- Do not name the tools, the agent or the task card. Do not add a Linear link.
+- Do not run `gh`, push, or change any file other than `/state/prs/k2m4-1/pr.md`.
+- Do not run the project's code, tests or builds. Do not start a server. Do not use `terminal-browser`.
+- To change the description after the pull request opens, edit `/state/prs/k2m4-1/pr.md` and run
+  `herdboard pr-sync k2m4`.

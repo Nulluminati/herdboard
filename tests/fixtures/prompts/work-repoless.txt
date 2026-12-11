@@ -1,0 +1,58 @@
+# Add a coupon field to checkout
+
+You are working on herdboard card `k2m4` on board `acme-shop`, column `In progress`.
+
+- Type: feature
+- Tags: checkout
+
+## Where to work
+
+- Folder: `/work/acme-shop/k2m4-coupon`
+- Attachments: `/work/k2m4/attachments`
+
+This card has no repository: this folder is the whole workspace. There is no branch and no checkout. herdboard deletes the folder when the card is finished, so copy everything worth keeping into the attachments folder.
+
+## Details
+
+Customers ask for coupons.
+
+- Validate the code on the server
+
+## Plan
+
+You and the user agreed on this plan before the work started. Follow it. Log each change to it.
+
+# Plan: Add a coupon field
+
+## Goal
+Coupons at checkout.
+
+## Attachments
+
+Read them when you need them.
+
+- `/todos/boards/acme-shop/cards/k2m4/attachments/mockup-form.png`
+
+Files named `mockup-*.png` are UI mockups that the user approved. Open them before you build the UI.
+
+## Activity log
+
+- 2026-12-01 10:00 · herdboard · Planning started: claude.
+- 2026-12-01 10:30 · claude · Chose server checks.
+	The client only shows.
+
+## Keep the card up to date
+
+Use the herdboard CLI for every card change. Do not edit the board files in `/todos/boards/acme-shop`.
+
+- Read the card again: `herdboard --json show k2m4`
+- Record progress, decisions and blockers in the card's activity log: `herdboard --json log k2m4 "..."`
+- Do not change the card title or details. They are the user's text.
+
+## Finish the work
+
+- Write the result to the attachments folder: `/work/k2m4/attachments`. Name each file clearly, for example `findings.md`.
+- Record what you did with `herdboard --json log k2m4 "..."`.
+- When the work is ready for the user to check, run `herdboard --json move k2m4 Review`
+- When review feedback arrives, run `herdboard --json move k2m4 "In progress"`. Fix, and move the card back to Review.
+- Do not move the card to Done. The user does that after the review.

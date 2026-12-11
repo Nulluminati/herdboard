@@ -1,0 +1,6 @@
+Generate exactly one image with your image generation tool: a UI mockup of the screen below.
+Make it high quality.
+Use the attached images: edit them, or follow their layout and style, as the description says.
+Do not write or change any other file. Reply with only the path of the saved image.
+
+A checkout form with a coupon field.

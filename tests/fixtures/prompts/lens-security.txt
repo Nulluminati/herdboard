@@ -1,0 +1,66 @@
+# Review request
+
+Card k2m4: Add a coupon field to checkout
+
+Customers ask for coupons.
+
+- Validate the code on the server
+
+- Repository: `/work/acme-shop/k2m4-coupon`
+- Branch `k2m4-coupon`, based on `main`
+- Commits since the base: `/state/factory/k2m4-run/round-1/security/branch.patch`
+- Uncommitted changes: `/state/factory/k2m4-run/round-1/security/uncommitted.patch`
+- New untracked files (read them from the repository):
+- src/coupon.py
+
+Check that the change follows the plan that the user agreed on: `/todos/boards/acme-shop/cards/k2m4/attachments/plan.md`
+The card's other attachments:
+- `/todos/boards/acme-shop/cards/k2m4/attachments/mockup-form.png`
+
+Review this change for security problems only: injection, authentication and authorization, secrets, unsafe file and shell use, and sandbox escapes.
+Check that it does what the card asks.
+Read the surrounding code in the repository when you need context.
+A confirmed problem names its path and line and the observable failure or the concrete code path that shows it.
+You do not need to run the code to confirm a defect that the code itself shows.
+Put a concern that you cannot prove under questions.
+When you cannot run a test or inspect a screen, say exactly what you could not check under limits.
+A limit is not a finding, and it is not a successful check.
+Do not change any file in the repository.
+You may run any read-only command, such as `git log`, `git show`, `grep` or `gh`.
+Do not run the project's code, tests or builds from the shell.
+Do not start a server.
+Do not change Git state: no checkout, commit, reset or push.
+When the change has a page, an HTML file or a server that already runs, check it with
+`terminal-browser open --no-merge --split right <url-or-file>` and `terminal-browser action -- <command>`.
+Before your turn ends, close it with `terminal-browser action --browser <key> -- close`; the key comes from
+the open output or `terminal-browser ls`. Check `terminal-browser ls` after the close: close can report
+success and leave the browser running, so say so in the findings when it stays listed.
+Do not run `terminal-browser shutdown`: it closes every browser on the machine.
+
+Write your findings to `/state/factory/k2m4-run/round-1/security/findings.json` as one JSON object:
+
+    {
+      "version": 1,
+      "problems": [
+        {
+          "severity": "high",
+          "path": "src/app.py",
+          "line": 42,
+          "problem": "What fails, and the code path or observable failure that shows it.",
+          "fix": "The suggested fix."
+        }
+      ],
+      "questions": [
+        {"path": "src/app.py", "line": 7, "concern": "A concern that you cannot prove."}
+      ],
+      "limits": ["What you could not check, and why."]
+    }
+
+- `severity` is high, medium or low.
+- `line` is a line number from 1, or null for a point about the whole file.
+- `path` is the file's path in the repository, or the attachment's path.
+- Use no other keys. Write `[]` for an empty list. With no findings, the three lists are empty.
+
+Finish writing the complete findings file before you end your turn.
+Herdboard automatically delivers the findings path to the card's requesting agent after your turn ends.
+You do not need to run a command or send a notification to deliver the findings. Do not wait for another prompt.
