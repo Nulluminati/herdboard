@@ -701,3 +701,70 @@ class DoctorTests(unittest.TestCase):
             self.run_doctor()
         register.assert_not_called()
         self.assertFalse(self.state.exists())
+
+
+class HookDoctorTests(unittest.TestCase):
+    def setUp(self):
+        from herdboard import doctor, hooks
+        from herdboard.config import Config
+        from herdboard.store import Store
+
+        self.doctor, self.hooks = doctor, hooks
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.todos = self.root / "todos"
+        self.config_file = self.root / "config.toml"
+        self.config_file.write_text(f'todos_dir = "{self.todos}"\n[linear]\nenabled = false\n')
+        self.enterContext(
+            patch.dict(
+                os.environ,
+                {
+                    "HOME": str(self.root),
+                    "XDG_STATE_HOME": str(self.root / "state"),
+                    "XDG_CONFIG_HOME": str(self.root / "config"),
+                    "LINEAR_API_KEY": "",
+                },
+            )
+        )
+        self.store = Store(Config(todos_dir=self.todos))
+        self.store.ensure_inbox()
+
+    def findings(self):
+        return [
+            f for f in self.doctor.diagnose(self.config_file, offline=True)["findings"] if f["code"].startswith("hook")
+        ]
+
+    def write(self, text):
+        path = self.hooks.definitions_path(self.store.config)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def test_hook_valid_hooks_have_no_findings(self):
+        self.hooks.add(self.store, name="Push", event="card.merged", action="run", command="git push")
+        self.assertEqual(self.findings(), [])
+
+    def test_hook_invalid_toml(self):
+        self.write("[[hook]\n")
+        self.assertEqual([f["code"] for f in self.findings()], ["hooks_invalid"])
+
+    def test_hook_codes(self):
+        self.write(
+            '[[hook]]\nid = "h001"\nname = "a"\nevent = "card.created"\naction = "notify"\n'
+            '[[hook]]\nid = "h001"\nname = "b"\nevent = "card.merged"\naction = "notify"\n'
+            '[[hook]]\nid = "h002"\nname = "c"\nevent = "card.merged"\naction = "notify"\nboard = "gone"\n'
+            '[[hook]]\nid = "h003"\nname = "d"\nevent = "card.finished"\naction = "automation"\nautomation = "a000"\n'
+            '[[hook]]\nid = "h004"\nname = "e"\nevent = "card.finished"\naction = "run"\n'
+        )
+        found = [(f["code"], f["level"]) for f in self.findings()]
+        self.assertEqual(
+            found,
+            [
+                ("hook_event_invalid", "error"),
+                ("hook_duplicate_id", "error"),
+                ("hook_board_missing", "error"),
+                ("hook_automation_missing", "error"),
+                ("hook_command_missing", "error"),
+            ],
+        )
+        self.assertTrue(all(f["path"] == str(self.hooks.definitions_path(self.store.config)) for f in self.findings()))

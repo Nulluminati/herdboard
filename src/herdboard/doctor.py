@@ -681,6 +681,82 @@ def check_automations(store):
     return findings
 
 
+def check_hooks(store):
+    """The hooks file parses, the IDs are unique, and each hook has a known event, an existing board, the
+    command of a run hook and the automation of an automation hook. A bad hook never fires."""
+    from . import automations, hooks
+
+    path = hooks.definitions_path(store.config)
+    try:
+        items = hooks.load(store.config)
+    except HerdboardError as error:
+        return [finding("error", "hooks_invalid", str(error), path)]
+    try:
+        automation_ids = {item.id for item in automations.load(store.config)}
+    except HerdboardError:
+        # check_automations reports a broken automations file.
+        automation_ids = None
+    findings = []
+    seen = set()
+    for item in items:
+        if item.event not in hooks.EVENTS:
+            findings.append(
+                finding(
+                    "error",
+                    "hook_event_invalid",
+                    f"{item.id}: unknown event {item.event!r}; the hook never fires. "
+                    f"Events: {', '.join(hooks.EVENTS)}.",
+                    path,
+                    fix=f"herdboard hook edit {item.id} --event EVENT",
+                )
+            )
+        if item.id in seen or not hooks.HOOK_ID.match(item.id):
+            findings.append(
+                finding(
+                    "error",
+                    "hook_duplicate_id",
+                    f"Hook ID {item.id!r} is used twice or is not `h` and 3 letters or digits.",
+                    path,
+                    fix="Give each hook its own ID, such as h7k2.",
+                )
+            )
+        seen.add(item.id)
+        if item.board and item.board != "inbox":
+            try:
+                store.resolve_board(item.board)
+            except HerdboardError:
+                findings.append(
+                    finding(
+                        "error",
+                        "hook_board_missing",
+                        f"{item.id}: no board named {item.board!r}; the hook never fires.",
+                        path,
+                        fix=f"herdboard hook edit {item.id} --board BOARD",
+                    )
+                )
+        if item.action == "automation" and automation_ids is not None and item.automation not in automation_ids:
+            findings.append(
+                finding(
+                    "error",
+                    "hook_automation_missing",
+                    f"{item.id}: no automation {item.automation!r}; each run of the hook fails.",
+                    path,
+                    fix=f"herdboard hook edit {item.id} --automation ID",
+                )
+            )
+        if item.action == "run" and not (item.command or "").strip():
+            findings.append(
+                finding(
+                    "error",
+                    "hook_command_missing",
+                    f"{item.id}: a run hook without a command; each run of the hook fails.",
+                    path,
+                    fix=f"herdboard hook edit {item.id} --command COMMAND",
+                )
+            )
+    return findings
+
+
 def check_herdr():
     binary = os.environ.get("HERDR_BIN_PATH") or "herdr"
     if shutil.which(binary) is None:
@@ -764,6 +840,7 @@ def diagnose(path=None, *, repair=False, offline=False):
         findings.extend(check_duplicate_repos(boards))
         findings.extend(check_linear(config, boards, offline))
         findings.extend(check_automations(store))
+        findings.extend(check_hooks(store))
     state = linear_source.state_dir()
     findings.extend(check_starts(state / "starts.json"))
     if config is not None:
