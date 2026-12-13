@@ -1375,7 +1375,7 @@ class Starter:
         issue = bool(LINEAR_REF.match(ref))
         card = fetch_linear_card(self.writer, self.config, ref.upper()) if issue else self.store.show(ref)
         found = find_record(card.ref)
-        if found is None or not found[1].get("factory"):
+        if found is None or not isinstance(found[1].get("factory"), dict):
             raise factory_module.FactoryError(
                 f"{card.ref} has no factory run to restart. Start one with `herdboard start {card.ref} --factory`.",
                 "not_running",

@@ -121,8 +121,12 @@ def approver_kind(config, builder: str) -> str:
 
 
 def factory_state(ref) -> dict | None:
+    """The card's factory run state, or None when the card has no run or its stored value is not an object."""
     found = find_record(ref)
-    return (found[1].get("factory") or None) if found else None
+    if found is None:
+        return None
+    state = found[1].get("factory")
+    return state if isinstance(state, dict) and state else None
 
 
 def factory_running(ref) -> bool:

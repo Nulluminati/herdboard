@@ -7604,7 +7604,7 @@ class HerdboardApp(App):
         except HerdboardError as error:
             self.notify(str(error), severity="error")
             return
-        if found is None or not found[1].get("factory"):
+        if found is None or not isinstance(found[1].get("factory"), dict):
             self.notify(f"{ref} has no factory run to restart.", severity="warning")
             return
         try:

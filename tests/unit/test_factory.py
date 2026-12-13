@@ -1590,6 +1590,16 @@ class RefusalTests(FactoryTestCase):
         self.assertIn(["pane", "close", "w9:p5"], self.calls("pane", "close"))
         self.assertIn("Factory stopped: its worker is gone.", self.log())
 
+    def test_a_factory_value_that_is_not_an_object_does_not_block_the_merge(self):
+        self.started()
+        self.commit(self.worktree, "a.txt", "a\n", "feat: a")
+        records = self.records()
+        records[self.card.ref]["factory"] = "oops"
+        start._write(start.state_dir() / "starts.json", records)
+        self.assertIsNone(factory.factory_state(self.card.ref))
+        self.assertFalse(factory.factory_running(self.card.ref))
+        self.assertEqual(self.merger.merge(self.card.ref)["mode"], "local")
+
     def test_stop_without_a_run(self):
         with self.assertRaises(factory.FactoryError) as raised:
             factory.stop(self.store, self.card.ref)
@@ -1648,6 +1658,16 @@ class FactoryCliTests(CliTestCase):
         with patch.object(start.Starter, "start", return_value={"ref": self.ref}) as started:
             self.run_json("start", self.ref, "--factory", "--rounds", "2", directory=self.repo)
         self.assertEqual((started.call_args.kwargs["factory"], started.call_args.kwargs["rounds"]), (True, 2))
+
+    def test_a_factory_value_that_is_not_an_object_is_no_run(self):
+        start._write(start.state_dir() / "starts.json", {self.ref: {"ref": self.ref, "factory": "oops"}})
+        self.assertNotIn("factory", self.run_json("show", self.ref, directory=self.repo))
+        out, _ = self.run_cli("show", self.ref, directory=self.repo)
+        self.assertNotIn("oops", out)
+        result = self.run_json("factory", self.ref, directory=self.repo, expect=1)
+        self.assertEqual(result["error"]["code"], "not_running")
+        result = self.run_json("factory", self.ref, "--restart", directory=self.repo, expect=1)
+        self.assertEqual(result["error"]["code"], "not_running")
 
     def test_show_json_has_the_factory_state(self):
         self.assertNotIn("factory", self.run_json("show", self.ref, directory=self.repo))

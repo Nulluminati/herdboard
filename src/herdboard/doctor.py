@@ -479,6 +479,9 @@ def check_starts(path):
                     raise ValueError(f"invalid worktree path for {ref}")
                 if "steps_done" in record and not isinstance(record["steps_done"], list):
                     findings.append(finding("warning", "state_invalid", f"invalid steps for {ref}", path))
+                factory = record.get("factory")
+                if factory is not None and not isinstance(factory, dict):
+                    findings.append(finding("warning", "state_invalid", f"invalid factory for {ref}", path))
                 if worktree and not Path(worktree).exists():
                     findings.append(
                         finding("info", "worktree_missing", f"Start {ref} points to missing worktree {worktree}.", path)
