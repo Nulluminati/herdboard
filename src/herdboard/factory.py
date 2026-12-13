@@ -249,6 +249,8 @@ def signal_ready(ref, store=None) -> dict | None:
             activity.append(store, ref, "Factory stopped: its worker is gone.", "herdboard")
         except HerdboardError as error:
             print(f"herdboard: cannot log: {error}", file=sys.stderr)
+        # The run ended here, not in its worker, so its end fires here.
+        _fire_done(store, ref, status="stopped")
     return None
 
 
@@ -274,11 +276,15 @@ def stop(store, ref) -> dict:
 def end_for_restart(ref, store=None) -> dict | None:
     """End the card's run before a restart: an active run is marked stopped and its reviewer panes close.
 
-    Its worker then ends at its next check. Unlike `stop`, it logs nothing. Returns the old state."""
+    Its worker then ends at its next check. Unlike `stop`, it logs nothing, but its end fires `factory.done`.
+    Returns the old state."""
     state = factory_state(ref)
     if state and state.get("status") in ACTIVE:
         update(ref, Path(state["folder"]), status="stopped")
         _close(state.get("panes") or [], store, ref)
+        if store is not None:
+            # The restart ends the old run here, so its end fires here.
+            _fire_done(store, ref, status="stopped")
     return state
 
 

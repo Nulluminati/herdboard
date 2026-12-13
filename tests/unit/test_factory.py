@@ -1122,6 +1122,34 @@ class HookFactoryTests(FactoryTestCase):
         [event] = self.done_events()
         self.assertEqual(event.kwargs["status"], "stopped")
 
+    def test_hook_a_ready_signal_from_a_live_worker_fires_nothing(self):
+        self.assertIsNotNone(factory.signal_ready(self.card.ref, self.store))
+        self.assertEqual(self.done_events(), [])
+
+    def test_hook_a_dead_worker_fires_factory_done_stopped(self):
+        factory.update(self.card.ref, self.folder, pid=2**22 + 12345, panes=["w9:p5"], ready=False)
+        self.assertIsNone(factory.signal_ready(self.card.ref, self.store))
+        [event] = self.done_events()
+        self.assertEqual(event.args, (self.store, "factory.done", self.card.ref))
+        self.assertEqual((event.kwargs["status"], event.kwargs["verdict"]), ("stopped", None))
+        self.assertEqual(event.kwargs["worktree"], str(self.worktree))
+
+    def test_hook_a_restart_fires_factory_done_stopped(self):
+        self.assertIsNotNone(factory.end_for_restart(self.card.ref, self.store))
+        [event] = self.done_events()
+        self.assertEqual((event.kwargs["status"], event.kwargs["verdict"]), ("stopped", None))
+
+    def test_hook_a_restart_of_an_ended_run_fires_nothing(self):
+        factory.update(self.card.ref, self.folder, status="done")
+        self.assertIsNotNone(factory.end_for_restart(self.card.ref, self.store))
+        self.assertEqual(self.done_events(), [])
+
+    def test_hook_the_restart_path_fires_factory_done_stopped_once(self):
+        self.starter.restart_factory(self.card.ref)
+        [event] = self.done_events()
+        self.assertEqual((event.kwargs["status"], event.kwargs["verdict"]), ("stopped", None))
+        self.assertEqual(self.state()["status"], "building")
+
 
 class GateTests(FactoryTestCase):
     """A run under the evidence policy approves only with current, complete evidence."""
