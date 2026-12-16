@@ -98,6 +98,29 @@ class WatchTests(CliTestCase):
         self.assertEqual(entry["changes"], [{"kind": "commit", "from": "aaa1111", "to": "bbb2222"}])
         self.assertEqual(result["baseline"][ref]["head"], "aaa1111")
 
+    def test_a_head_that_appears_is_not_a_commit(self):
+        ref = self.add("ship")
+
+        def start():
+            self.heads[ref] = "abc1234"
+
+        result, _ = self.wait([ref], [start, lambda: self.store.move(ref, "In progress")])
+        entry = result["changed"][ref]
+        self.assertEqual(entry["changes"], [{"kind": "column", "from": "Backlog", "to": "In progress"}])
+        self.assertIsNone(result["baseline"][ref]["head"])
+
+    def test_a_head_that_goes_is_not_a_commit(self):
+        ref = self.add("ship")
+        self.heads[ref] = "abc1234"
+
+        def finish():
+            self.heads[ref] = None
+
+        result, _ = self.wait([ref], [finish, lambda: self.store.move(ref, "In progress")])
+        entry = result["changed"][ref]
+        self.assertEqual(entry["changes"], [{"kind": "column", "from": "Backlog", "to": "In progress"}])
+        self.assertEqual(result["baseline"][ref]["head"], "abc1234")
+
     def test_branch_head_reads_the_start_record(self):
         self.enterContext(mock.patch.dict(os.environ, isolated()))
         worktree = Path(self.tmp.name) / "work"

@@ -128,7 +128,8 @@ def diff(before: Snapshot, after: Snapshot) -> list[dict]:
     entries = after.entries[len(before.entries) :]
     if entries:
         changes.append({"kind": "log", "entries": entries})
-    if before.head != after.head:
+    # A head that goes to or from None follows the start record or worktree, not a new commit.
+    if before.head and after.head and before.head != after.head:
         changes.append({"kind": "commit", "from": before.head, "to": after.head})
     return changes
 
