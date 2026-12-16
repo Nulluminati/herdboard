@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from herdboard import automations
 from herdboard.board import HerdboardApp
 from herdboard.config import Config
 from herdboard.identity import RepoIdentity
@@ -41,7 +42,8 @@ async def fill(pilot, text, submit=True):
 
 
 class PilotTestCase(unittest.IsolatedAsyncioTestCase):
-    """A board test in its own temporary folder `self.root`, with a private state folder and no real herdr."""
+    """A board test in its own temporary folder `self.root`, with a private state folder, no real herdr and an active
+    automations timer."""
 
     async def asyncSetUp(self):
         # unittest runs the loop in debug mode, which slows every Textual message several times
@@ -53,6 +55,10 @@ class PilotTestCase(unittest.IsolatedAsyncioTestCase):
         # Keys such as `s` reach the real start code: keep its state and Herdr calls inside the test.
         env = {"XDG_STATE_HOME": str(self.root / "state"), "HERDR_BIN_PATH": str(self.root / "no-herdr")}
         self.enterContext(mock.patch.dict(os.environ, env))
+        # The Automations tab reads the timer when it mounts: no test runs the host's real `systemctl`.
+        # A test of the timer notice patches `automations.timer` over this active timer.
+        active = {"backend": "systemd", "active": True, "state": "active", "installed": True, "files": []}
+        self.enterContext(mock.patch.object(automations, "timer", return_value=active))
 
     async def settle(self, app, pilot):
         await settle(pilot)
