@@ -6,6 +6,7 @@ before any test runs: no test calls GitHub. A test of the check removes the vari
 """
 
 import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -37,6 +38,19 @@ def _pi_has_every_extension(request, monkeypatch):
     from herdboard import pi_extensions
 
     monkeypatch.setattr(pi_extensions, "pi_flags", lambda: frozenset(pi_extensions.EXTENSION_FLAGS))
+
+
+@pytest.fixture(autouse=True)
+def _no_hunk_on_the_path(monkeypatch):
+    """No test runs the real `hunk extension list`: `doctor` finds no `hunk` on the PATH, as on CI.
+
+    A test of the Hunk check patches `herdboard.doctor.shutil.which` and fakes the command."""
+    real = shutil.which
+
+    def which(name, *args, **kwargs):
+        return None if name == "hunk" else real(name, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "which", which)
 
 
 @pytest.fixture(autouse=True)

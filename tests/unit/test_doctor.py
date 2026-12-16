@@ -676,7 +676,8 @@ class DoctorTests(unittest.TestCase):
 
     def test_herdr_path_fallback(self):
         os.environ.pop("HERDR_BIN_PATH")
-        with patch("herdboard.doctor.shutil.which", return_value="/example/herdr") as which:
+        found = {"herdr": "/example/herdr"}
+        with patch("herdboard.doctor.shutil.which", side_effect=found.get) as which:
             self.assertEqual(self.findings("herdr_missing"), [])
         self.assertEqual(which.call_args_list[0].args, ("herdr",))
 
