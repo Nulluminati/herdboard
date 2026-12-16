@@ -18,6 +18,7 @@ from .linear import LinearAuthError, LinearError, LinearNetworkError
 from .linear_links import parse_links
 from .linear_pins import parse_pins
 from .model import FormatError, HerdboardError, OldFormatError
+from .plan import _plans_path
 from .promotions import PromotionRecords
 from .start import _entries, _read
 from .store import BOARD_FILE, CARD_FILE, Store, is_card_id
@@ -495,7 +496,7 @@ def check_starts(path):
 
 
 def check_work_folders(config, starts_path):
-    """Card folders of repoless cards, and the ones no start record names."""
+    """Card folders of repoless cards, and the ones no start or plan record names."""
     base = config.todos_dir / ".herdboard" / "work"
     try:
         folders = [path for path in base.iterdir() if path.is_dir()]
@@ -514,6 +515,17 @@ def check_work_folders(config, starts_path):
         recorded.add(key)
         if isinstance(record.get("ref"), str):
             recorded.add(record["ref"])
+        path = record.get("worktree_path")
+        if isinstance(path, str) and path:
+            recorded.add(Path(path).name)
+    try:
+        plans = _read(_plans_path())
+    except HerdboardError:
+        plans = {}
+    for key, record in plans.items():
+        if not isinstance(record, dict):
+            continue
+        recorded.add(key)
         path = record.get("worktree_path")
         if isinstance(path, str) and path:
             recorded.add(Path(path).name)

@@ -438,6 +438,30 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(self.findings("work_folder_unused"), [])
         self.assertFalse(self.findings("worktree_missing"))
 
+    def test_a_kept_automation_planner_folder_belongs_to_its_plan_record(self):
+        folder = self.todos / ".herdboard" / "work" / "a3ig"
+        folder.mkdir(parents=True)
+        (folder / "notes.md").write_text("planner notes\n")
+        self.state_file(
+            "plans.json",
+            {
+                "a3ig": {
+                    "pane_id": "wX:p9",
+                    "kind": "pi",
+                    "automation": True,
+                    "repoless": True,
+                    "worktree_path": str(folder),
+                }
+            },
+        )
+        self.assertEqual(self.findings("work_folder_unused"), [])
+
+    def test_a_planner_folder_named_by_a_plan_worktree_path_is_not_unused(self):
+        folder = self.todos / ".herdboard" / "work" / "a3ig"
+        folder.mkdir(parents=True)
+        self.state_file("plans.json", {"other": {"pane_id": "wX:p9", "worktree_path": str(folder)}})
+        self.assertEqual(self.findings("work_folder_unused"), [])
+
     def test_missing_checkout(self):
         self.state_file("checkouts.json", {"github.com/acme/api": [{"path": str(self.root / "gone"), "last_seen": 1}]})
         self.assertEqual(self.findings("checkout_stale")[0]["level"], "info")
