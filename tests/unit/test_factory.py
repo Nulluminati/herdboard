@@ -1122,6 +1122,12 @@ class HookFactoryTests(FactoryTestCase):
         [event] = self.done_events()
         self.assertEqual(event.kwargs["status"], "stopped")
 
+    def test_hook_a_missing_start_record_fires_factory_done_stopped(self):
+        start._write(start.state_dir() / "starts.json", {})
+        self.assertEqual(self.wait(), 1)
+        [event] = self.done_events()
+        self.assertEqual(event.kwargs["status"], "stopped")
+
     def test_hook_a_ready_signal_from_a_live_worker_fires_nothing(self):
         self.assertIsNotNone(factory.signal_ready(self.card.ref, self.store))
         self.assertEqual(self.done_events(), [])
@@ -1146,6 +1152,7 @@ class HookFactoryTests(FactoryTestCase):
 
     def test_hook_the_restart_path_fires_factory_done_stopped_once(self):
         self.starter.restart_factory(self.card.ref)
+        self.assertEqual(self.wait(), 1)  # The old worker sees the replacement run.
         [event] = self.done_events()
         self.assertEqual((event.kwargs["status"], event.kwargs["verdict"]), ("stopped", None))
         self.assertEqual(self.state()["status"], "building")

@@ -1035,7 +1035,7 @@ def _end(
         # The card can end while the run works; then it must not move back to Review.
         reason = _stop_reason(store, ref, folder)[0]
         if reason == "stopped":
-            return 1  # The user stopped the run, and `stop` logged it.
+            return 1  # A stop or restart already ended the run.
         if reason is not None:
             status, message, title = "stopped", reason, f"Factory of {ref} stopped"
     state = update(ref, folder, status=status, panes=[], ready=False)
@@ -1064,7 +1064,8 @@ def _stop_reason(store, ref, folder: Path, linear_card=None) -> tuple[str | None
     record = found[1]
     state = start_module.nested_state(record, "factory")
     if not state or Path(state["folder"]) != folder:
-        return "Factory stopped: a newer factory run replaced it.", None, None
+        # The restart already fired factory.done. Never close the replacement run's panes.
+        return "stopped", None, None
     if state.get("status") == "stopped":
         return "stopped", record, None
     if LINEAR_REF.match(ref):
@@ -1097,7 +1098,8 @@ def wait(store, ref, folder: Path, writer=None, config_file: Path | None = None)
     while True:
         reason, record, card = _stop_reason(store, ref, folder, linear_card)
         if reason == "stopped":
-            _close(record["factory"].get("panes") or [], store, ref)
+            if record is not None:
+                _close(record["factory"].get("panes") or [], store, ref)
             return 1
         if reason is not None:
             if record is None:
