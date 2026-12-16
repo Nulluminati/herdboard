@@ -845,6 +845,24 @@ class HookEventTest(StoreTestCase):
         self.store.done("t004")
         self.fire.assert_not_called()
 
+    def test_hook_move_to_another_board_with_another_column_fires_card_moved(self):
+        other = self.put("other", [("Todo", []), ("Doing", [])])
+        card = self.store.move_to_board("tabc", other, "Todo")
+        self.fire.assert_called_once_with(self.store, "card.moved", "tabc", column="Todo", **{"from": "Doing"})
+        self.assertEqual((card.board, card.column), ("other", "Todo"))
+
+    def test_hook_move_to_another_board_without_that_column_fires_card_moved(self):
+        other = self.put("other", [("Todo", [])])
+        card = self.store.move_to_board("tabc", other)
+        self.fire.assert_called_once_with(self.store, "card.moved", "tabc", column="Todo", **{"from": "Doing"})
+        self.assertEqual((card.board, card.column), ("other", "Todo"))
+
+    def test_hook_move_to_another_board_with_the_same_column_fires_nothing(self):
+        other = self.put("other", [("Todo", []), ("Doing", []), ("Done", [])])
+        card = self.store.move_to_board("tabc", other)
+        self.fire.assert_not_called()
+        self.assertEqual((card.board, card.column), ("other", "Doing"))
+
 
 class HookDispatchFailureTest(StoreTestCase):
     def test_hook_a_runner_that_cannot_start_does_not_fail_the_move(self):

@@ -999,7 +999,8 @@ class Store:
             old_column.cards.remove(card.id)
             del board.cards[card.id]
             self._write_board(board)
-            return self._board_view(destination, card.id)
+            moved_view = self._board_view(destination, card.id)
+        return self._moved(moved_view, old_column.name)
 
     def edit(
         self,
