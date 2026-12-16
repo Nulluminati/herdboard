@@ -1713,6 +1713,11 @@ class FactoryCliTests(CliTestCase):
             },
         )
 
+    def test_move_to_review_ignores_non_object_factory(self):
+        start._write(start.state_dir() / "starts.json", {self.ref: {"ref": self.ref, "factory": "oops"}})
+        result = self.run_json("move", self.ref, "Review", directory=self.repo)
+        self.assertEqual(result["card"]["column"], "Review")
+
     def test_move_to_review_is_a_ready_signal_while_a_factory_runs(self):
         self.run_json("move", self.ref, "In progress", directory=self.repo)
         self.write_state()

@@ -522,6 +522,12 @@ def sidebar_refresh(card_for) -> None:
             report_card_token(pane_id, token)
 
 
+def nested_state(record: dict, key: str) -> dict:
+    """Treat a missing or non-object state in starts.json as absent."""
+    value = record.get(key)
+    return value if isinstance(value, dict) else {}
+
+
 def find_record(ref):
     """The start record of a card as (key, record), or None. Linear records are keyed by issue ID."""
     records = _read(state_dir() / "starts.json")
@@ -880,8 +886,7 @@ def mark_removed(cards):
         card.pr_state = record.get("pr_state") if record.get("pr_url") else None
         card.pr_url = record.get("pr_url") or None
         card.pr_ci, card.pr_new_comments, card.pr_new_comments_more = pr_feedback(record)
-        review = record.get("agent_review")
-        card.agent_review = review.get("kind") if isinstance(review, dict) else None
+        card.agent_review = nested_state(record, "agent_review").get("kind")
         card.pr_writing = isinstance(record.get("pr_write"), dict)
         card.reviewed = _reviewed(record) if card.worktree else None
 
@@ -1242,7 +1247,7 @@ class Starter:
         # The factory module imports this one.
         from .factory import ACTIVE as FACTORY_ACTIVE
 
-        running = record.get("factory") or {}
+        running = nested_state(record, "factory")
         factory_folder = running.get("folder") if running.get("status") in FACTORY_ACTIVE else None
         prompts = for_card(self.store, self.config_file, card, record.get("checkout"))
         brief = write_brief(
@@ -1288,7 +1293,7 @@ class Starter:
         # The factory module imports this one.
         from .factory import ACTIVE as FACTORY_ACTIVE
 
-        running = record.get("factory") or {}
+        running = nested_state(record, "factory")
         # A factory run's agent writes its answers to the review rounds in the factory folder,
         # so an agent restarted at any point of the run gets it.
         factory_folder = running.get("folder") if running.get("status") in FACTORY_ACTIVE else None

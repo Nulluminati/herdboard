@@ -126,8 +126,8 @@ def prompt_text(folder: Path, ref: str, command: str) -> str:
 
 def check_running(ref: str, record: dict) -> None:
     """Stop when an agent still writes this card's description. A gone or timed-out writer does not count."""
-    running = record.get("pr_write")
-    if not isinstance(running, dict):
+    running = start_module.nested_state(record, "pr_write")
+    if not running:
         return
     if time.time() - running.get("started", 0) > WRITE_TIMEOUT_SECONDS + 60:
         return

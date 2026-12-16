@@ -460,11 +460,12 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(len(found), 1)
         self.assertIn(str(self.root / "second"), found[0]["message"])
 
-    def test_a_factory_value_that_is_not_an_object(self):
-        path = self.state_file("starts.json", {"t123": {"factory": "oops"}})
+    def test_non_object_start_states(self):
+        states = {"factory": "oops", "agent_review": [1], "pr_write": False}
+        path = self.state_file("starts.json", {"t123": states})
         found = self.findings("state_invalid")
-        self.assertEqual([(f["level"], f["path"]) for f in found], [("warning", str(path))])
-        self.assertIn("factory", found[0]["message"])
+        self.assertEqual([(f["level"], f["path"]) for f in found], [("warning", str(path))] * len(states))
+        self.assertCountEqual([f["message"] for f in found], [f"invalid {key} for t123" for key in states])
 
     def test_corrupt_state_files_reported_together(self):
         paths = [self.state_file(name, []) for name in ("starts.json", "checkouts.json", "org/user/promotions.json")]

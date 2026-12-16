@@ -359,7 +359,7 @@ class AgentReviewer(Reviewer):
             thinking = self.config.start_thinking
         persist = self._persister(key, record)
         with _lock(".start-" + safe_key(key) + ".lock"):
-            running = record.get("agent_review")
+            running = start_module.nested_state(record, "agent_review")
             # A review whose reviewer is gone, after a worker that died, does not block a new one.
             if running and _reviewer_status(running["pane_id"]) is not None:
                 raise ReviewError(f"An agent review of {ref} still runs in pane {running['pane_id']}", "review_running")
@@ -562,7 +562,7 @@ def _forget(ref: str, folder: Path, reviewed: dict | None = None) -> dict | None
         if found is None:
             return None
         key, record = found
-        running = record.get("agent_review")
+        running = start_module.nested_state(record, "agent_review")
         if not running or Path(running["folder"]) != folder:
             return record
         records = _read(path)

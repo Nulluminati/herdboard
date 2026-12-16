@@ -173,6 +173,15 @@ class RequestTests(AgentReviewTestCase):
                 args = agent_review.reviewer_arguments("pi", "task", folder, repo, None, None, browser=browser)
                 self.assertEqual(args, [*sandbox.pi_reviewer_options(folder, repo, browser, hunk=False), "--", "task"])
 
+    def test_request_replaces_non_object_agent_review(self):
+        self.started()
+        self.commit(self.worktree, "a.txt", "a\n", "feat: a")
+        records = self.records()
+        records[self.card.ref]["agent_review"] = "oops"
+        start._write(start.state_dir() / "starts.json", records)
+        self.request(reviewer="pi")
+        self.assertEqual(self.records()[self.card.ref]["agent_review"]["kind"], "pi")
+
     def test_the_codex_reviewer_is_asked_to_use_the_browser(self):
         self.started()
         self.commit(self.worktree, "a.txt", "a\n", "feat: a")

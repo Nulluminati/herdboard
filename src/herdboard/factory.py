@@ -125,8 +125,7 @@ def factory_state(ref) -> dict | None:
     found = find_record(ref)
     if found is None:
         return None
-    state = found[1].get("factory")
-    return state if isinstance(state, dict) and state else None
+    return start_module.nested_state(found[1], "factory") or None
 
 
 def factory_running(ref) -> bool:
@@ -168,7 +167,7 @@ def update(ref, folder: Path, **changes) -> dict | None:
         if found is None:
             return None
         key, record = found
-        state = record.get("factory")
+        state = start_module.nested_state(record, "factory")
         if not state or Path(state["folder"]) != Path(folder):
             return None
         if state.get("status") == "stopped":
@@ -227,7 +226,7 @@ def signal_ready(ref, store=None) -> dict | None:
         if found is None:
             return None
         key, record = found
-        state = record.get("factory")
+        state = start_module.nested_state(record, "factory")
         if not state or state.get("status") not in ACTIVE:
             return None
         if _worker_alive(state):
@@ -1063,7 +1062,7 @@ def _stop_reason(store, ref, folder: Path, linear_card=None) -> tuple[str | None
     if found is None:
         return "Factory stopped: the card was finished.", None, None
     record = found[1]
-    state = record.get("factory")
+    state = start_module.nested_state(record, "factory")
     if not state or Path(state["folder"]) != folder:
         return "Factory stopped: a newer factory run replaced it.", None, None
     if state.get("status") == "stopped":
@@ -1098,7 +1097,7 @@ def wait(store, ref, folder: Path, writer=None, config_file: Path | None = None)
     while True:
         reason, record, card = _stop_reason(store, ref, folder, linear_card)
         if reason == "stopped":
-            _close((record.get("factory") or {}).get("panes") or [], store, ref)
+            _close(record["factory"].get("panes") or [], store, ref)
             return 1
         if reason is not None:
             if record is None:
