@@ -553,6 +553,21 @@ class Merger:
         # Passed on to the pull request worker, so it reads the same boards.
         self.config_file = config_file
 
+    def _require_repository(self, ref, record):
+        if record.get("mode") == REPOLESS:
+            raise MergeError(
+                f"{ref} has no repository, so there is no branch to merge. "
+                f"Review its attachments with `herdboard review {ref} --agent`, "
+                f"then run `herdboard finish {ref}`.",
+                "no_repository",
+            )
+        if record.get("mode") == NEW_REPO:
+            raise MergeError(
+                f"{ref} has no repository yet: `herdboard start {ref}` creates it. "
+                f"Run `herdboard finish {ref}` to drop the card instead.",
+                "no_repository",
+            )
+
     def _started(self, ref):
         """The card (None for Linear until needed), its reference, and its start record."""
         card = None
@@ -648,19 +663,7 @@ class Merger:
 
     def merge(self, ref, mode=None, force=False, rewrite=False):
         card, ref, key, record = self._started(ref)
-        if record.get("mode") == REPOLESS:
-            raise MergeError(
-                f"{ref} has no repository, so there is no branch to merge. "
-                f"Review its attachments with `herdboard review {ref} --agent`, "
-                f"then run `herdboard finish {ref}`.",
-                "no_repository",
-            )
-        if record.get("mode") == NEW_REPO:
-            raise MergeError(
-                f"{ref} has no repository yet: `herdboard start {ref}` creates it. "
-                f"Run `herdboard finish {ref}` to drop the card instead.",
-                "no_repository",
-            )
+        self._require_repository(ref, record)
         if not force:
             # The factory module imports start, which this module imports.
             from .factory import refuse_while_running

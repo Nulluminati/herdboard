@@ -410,6 +410,7 @@ def sync(merger, ref: str, fetch: bool = False) -> dict:
     `fetch` instead writes the current GitHub title and body to a new `pr.md` and changes nothing real.
     """
     card, ref, key, record = merger._started(ref)
+    merger._require_repository(ref, record)
     worktree = Path(record.get("worktree_path") or "")
     if not record.get("worktree_path") or not worktree.exists():
         raise merge.MergeError(f"The worktree of {ref} was removed; run `herdboard start {ref}` again", "not_started")

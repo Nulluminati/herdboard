@@ -684,3 +684,23 @@ class SyncTests(PrWriteTestCase):
         with self.assertRaises(merge.MergeError) as raised:
             self.sync()
         self.assertEqual(raised.exception.code, "not_started")
+
+    def test_a_card_without_a_repository_cannot_sync(self):
+        self.opened()
+        self.stored(mode="repoless", branch=None, base=None)
+        for fetch in (False, True):
+            with self.subTest(fetch=fetch):
+                with self.assertRaises(merge.MergeError) as raised:
+                    self.sync(fetch=fetch)
+                self.assertEqual(raised.exception.code, "no_repository")
+                self.assertIn("has no repository", str(raised.exception))
+                self.assertIn("finish", str(raised.exception))
+        self.assertEqual(self.gh.calls, [])
+
+    def test_a_card_with_a_new_repository_cannot_sync(self):
+        self.opened()
+        self.stored(mode="new_repo", branch=None, base=None)
+        with self.assertRaises(merge.MergeError) as raised:
+            self.sync(fetch=True)
+        self.assertEqual(raised.exception.code, "no_repository")
+        self.assertEqual(self.gh.calls, [])
