@@ -14,7 +14,7 @@ Events fire only for changes that herdboard makes: the board, the CLI, an agent'
 
 | Event | When | Cards |
 |---|---|---|
-| `card.moved` | A card enters another column: a move, `done`, a start, a merge or a factory run that moves it. A move inside its column fires nothing | Todos only |
+| `card.moved` | A card enters another column: a move, a move to another board, `done`, a start, a merge or a factory run that moves it. A move inside its column fires nothing. A move to another board fires nothing when the card keeps its column name, and the hook's board is the new board | Todos only |
 | `card.merged` | A local merge fast-forwards the base, or the board or `finish` sees that the card's pull request merged on GitHub. It fires once for each merge | Todos and Linear issues |
 | `card.finished` | `finish` (or a local merge, which finishes the card) removed the worktree and moved the card to Done | Todos and Linear issues |
 | `factory.done` | A factory run ended: with the approver's verdict (`approve`, `changes needed`), or with the status `stopped` or `failed` | Todos and Linear issues |

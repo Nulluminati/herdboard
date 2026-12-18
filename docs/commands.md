@@ -110,7 +110,7 @@ herdboard shows the result and asks before it writes. The original file does not
 - Prompt files that herdboard does not read, that are empty, unreadable or not regular files, or that lose their form in a one-line prompt (see [Prompts](prompts.md#doctor))
 - Automations whose runs fail: a bad schedule, a missing board, a board without a repository, or a factory automation without a valid `herdboard-verification` block
 - Hooks that never fire or always fail: a `hooks.toml` that is not valid, an ID used twice or not in the form `h3k2`, an unknown event, a missing board or automation, and a `run` hook without a command (see [Hooks](hooks.md#where-the-output-goes))
-- Unfinished `promote` records, old start records and old checkout paths
+- Unfinished `promote` records, old start records and old checkout paths. A start record whose `steps_done`, `factory`, `agent_review` or `pr_write` value has the wrong type gets `state_invalid`
 - Whether `herdr` and `gh` are on the path
 - Whether `hunk` is on the path and has the `hunk-gh-review` extension. These are warnings: the board works without them
 

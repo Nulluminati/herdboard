@@ -109,7 +109,7 @@ A card that already has a worktree refuses `--no-repo` and `--new-repo` with `us
 
 The choice is kept in the card's start record, so a later `start` or `plan` does not ask again. On the board, `s`, `S` and `P` ask the question in a dialog. In a terminal, `start` and `plan` ask too, unless `--json` is set.
 
-A repoless card has limits. `review` opens nothing: only `review --agent` works, and the reviewer checks the attachments against `plan.md`. `merge` fails with `no_repository`. `finish` closes the workspace, deletes the card folder even when it is not empty, and moves the card to Done. The brief says so, so the agent copies everything worth keeping into the attachments.
+A repoless card has limits. `review` opens nothing: only `review --agent` works, and the reviewer checks the attachments against `plan.md`. `merge` and `pr-sync` fail with `no_repository`. `finish` closes the workspace, deletes the card folder even when it is not empty, and moves the card to Done. The brief says so, so the agent copies everything worth keeping into the attachments.
 
 ## Attachments
 
@@ -152,7 +152,7 @@ An orchestrating agent that runs several cards blocks with `watch` instead of po
 herdboard --json watch t1ir t7ec --timeout 3600
 ```
 
-The wait ends on the first tick that finds a change in any named card. A change is a move to another column or board, a change of the card text, an attachment added or removed, the archive state, a new activity log entry, or a new commit on the card's branch. The commit matters for a fix cycle: a builder that stays in Review and only commits changes no card file. A deleted card ends the wait with the change `{"kind": "gone"}` and the card `null`.
+The wait ends on the first tick that finds a change in any named card. A change is a move to another column or board, a change of the card text, an attachment added or removed, the archive state, a new activity log entry, or a new commit on the card's branch. A branch head that appears or goes away, for example at a start or when the worktree is removed, is not a commit change. The commit matters for a fix cycle: a builder that stays in Review and only commits changes no card file. A deleted card ends the wait with the change `{"kind": "gone"}` and the card `null`.
 
 The JSON object has four keys:
 
