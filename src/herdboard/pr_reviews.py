@@ -507,13 +507,6 @@ def _is_pr_session(entry: dict, record: dict) -> bool:
     )
 
 
-def _token() -> str | None:
-    result = run(["gh", "auth", "token", "--hostname", "github.com"])
-    if result.returncode:
-        return None
-    return result.stdout.strip() or None
-
-
 def _pane_run(pane: str, text: str) -> None:
     """Type a command into a pane's shell. Herdr prints nothing for `pane run` when it works."""
     try:
@@ -530,12 +523,6 @@ def open_hunk(record: dict) -> dict:
     key = review_key(record["repo"], record["number"])
     before = {s.get("sessionId") for s in _sessions()}
     target = f"{record['repo']}#{record['number']}"
-    environment = ["GH_PR_NUMBER=" + str(record["number"]), "GH_PR_REPO=" + record["repo"]]
-    token = _token()
-    if token:
-        # Hunk needs the token for a private repository. It stays out of the command text.
-        environment.insert(0, "GH_TOKEN=" + token)
-    options = [part for pair in environment for part in ("--env", pair)]
     pane = herdr(
         "pane",
         "split",
@@ -546,13 +533,17 @@ def open_hunk(record: dict) -> dict:
         "0.5",
         "--cwd",
         record["worktree_path"],
-        *options,
+        "--env",
+        "GH_PR_NUMBER=" + str(record["number"]),
+        "--env",
+        "GH_PR_REPO=" + record["repo"],
         "--no-focus",
     )["pane"]["pane_id"]
     record["hunk_pane"] = pane
     record["hunk_session"] = None
     save(key, record)
-    _pane_run(pane, f"hunk gh pr '{target}'")
+    # Resolve the token in the pane so neither Herdr command exposes it in process arguments.
+    _pane_run(pane, f"GH_TOKEN=\"$(gh auth token --hostname github.com)\" hunk gh pr '{target}'")
     deadline = time.monotonic() + HUNK_WAIT_SECONDS
     while True:
         found = [s for s in _sessions() if s.get("sessionId") not in before and _is_pr_session(s, record)]

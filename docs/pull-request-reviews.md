@@ -17,7 +17,7 @@ The flow:
    The lines above the list show the repository, the total, the page and the search, then count what needs you on the page, by GitHub, CI and agent.
 2. Press `R` on a PR. Choose Claude, pi or Codex, then the model. For pi or Codex, also choose the thinking level. The pi dialog starts at the level that you last chose for that model. See [thinking levels](configuration.md#thinking-levels).
 3. herdboard fetches `pull/<N>/head` from the base repository's remote into the local branch `pr/<N>`. This also works for a PR from a fork. It opens a Herdr worktree workspace `PR #<N> <title>` under the repository, in the background.
-4. The workspace has the agent on the left and `hunk gh pr 'owner/repo#N'` on the right. The Hunk pane gets `GH_TOKEN`, `GH_PR_NUMBER` and `GH_PR_REPO` in its environment. The token does not show in the command.
+4. The workspace has the agent on the left and `hunk gh pr 'owner/repo#N'` on the right. Herdr sets `GH_PR_NUMBER` and `GH_PR_REPO` in the pane. The pane shell runs `gh auth token` and sets `GH_TOKEN` for Hunk. Neither Herdr command contains the token value.
 5. The agent reads the PR with `gh pr view`, `gh pr diff` and `gh pr checks`, and adds its notes with `hunk session comment add`. It ends with a short summary in its chat.
 6. A background worker waits up to 30 minutes for the agent to go idle. Then it marks the PR `reviewed` and shows a Herdr notification with the count of notes that this review added.
 7. Press `g` to go to the workspace. Read the chat and the notes, add your own, and press `S` in Hunk to submit one GitHub review. Hunk's notes keep GitHub's diff positions, so the submit targets the right lines.

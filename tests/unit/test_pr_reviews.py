@@ -449,18 +449,21 @@ class WorkspaceTests(PrReviewTestCase):
 
 
 class HunkTests(PrReviewTestCase):
-    def test_the_token_goes_to_the_pane_environment_not_the_command(self):
+    def test_hunk_gets_the_token_in_the_pane_not_through_process_arguments(self):
         self.fake.on("herdr", "pane", "split", result={"pane": {"pane_id": "w9:p2"}})
         self.new_session()
         record = pr_reviews.open_hunk(self.record(hunk_pane=None, hunk_session=None))
         split = self.fake.made("herdr", "pane", "split")[0]
-        for pair in ("GH_TOKEN=secret-token", "GH_PR_NUMBER=7", f"GH_PR_REPO={REPO}"):
+        for argv in self.fake.made():
+            self.assertNotIn("secret-token", " ".join(argv))
+        self.assertEqual(self.fake.made("gh", "auth", "token"), [])
+        for pair in ("GH_PR_NUMBER=7", f"GH_PR_REPO={REPO}"):
             self.assertIn(pair, split)
             self.assertEqual(split[split.index(pair) - 1], "--env")
         self.assertEqual(split[split.index("--cwd") + 1], str(self.worktree))
         run = self.fake.made("herdr", "pane", "run")[0]
-        self.assertEqual(run[3:], ["w9:p2", f"hunk gh pr '{REPO}#7'"])
-        self.assertNotIn("secret-token", " ".join(run))
+        command = f"GH_TOKEN=\"$(gh auth token --hostname github.com)\" hunk gh pr '{REPO}#7'"
+        self.assertEqual(run[3:], ["w9:p2", command])
         self.assertEqual((record["hunk_pane"], record["hunk_session"]), ("w9:p2", "s-new"))
         self.assertEqual(pr_reviews.records()[KEY]["hunk_session"], "s-new")
 
