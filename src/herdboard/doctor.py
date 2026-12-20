@@ -477,7 +477,12 @@ def check_starts(path):
                     continue
                 worktree = record.get("worktree_path")
                 if worktree is not None and (not isinstance(worktree, str) or not worktree):
-                    raise ValueError(f"invalid worktree path for {ref}")
+                    findings.append(finding("error", "state_invalid", f"invalid worktree path for {ref}", path))
+                    worktree = None
+                if "pr_checked" in record:
+                    checked = record["pr_checked"]
+                    if isinstance(checked, bool) or not isinstance(checked, (int, float)):
+                        findings.append(finding("warning", "state_invalid", f"invalid pr_checked for {ref}", path))
                 if "steps_done" in record and not isinstance(record["steps_done"], list):
                     findings.append(finding("warning", "state_invalid", f"invalid steps for {ref}", path))
                 for key in ("factory", "agent_review", "pr_write"):

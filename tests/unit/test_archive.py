@@ -208,6 +208,10 @@ class ArchiveBlockerTest(unittest.TestCase):
             start.archive_blocker("t111"), f"its worktree still exists at {worktree}. Finish the card first"
         )
 
+    def test_a_non_text_worktree_path_counts_as_absent(self):
+        self.record(worktree_path=123)
+        self.assertIsNone(start.archive_blocker("t111"))
+
     def test_a_running_planner_blocks(self):
         path = start.state_dir() / "plans.json"
         path.parent.mkdir(parents=True, exist_ok=True)

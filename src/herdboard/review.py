@@ -28,6 +28,7 @@ from .start import (
     herdr,
     safe_key,
     state_dir,
+    text_state,
 )
 
 HUNK_PLUGIN = "jhochenbaum.hunkdiff"
@@ -98,10 +99,11 @@ class Reviewer:
         """The card, its ID, and its start record key and record. Stops when the card has no worktree."""
         card, ref = self._card(ref)
         found = find_record(ref)
-        if found is None or not found[1].get("worktree_path"):
+        path = text_state(found[1], "worktree_path") if found is not None else None
+        if not path:
             raise ReviewError(f"{ref} has no started work; run `herdboard start {ref}` first", "not_started")
         key, record = found
-        if not Path(record["worktree_path"]).exists():
+        if not Path(path).exists():
             raise ReviewError(f"The worktree of {ref} was removed; run `herdboard start {ref}` again", "not_started")
         return card, ref, key, record
 

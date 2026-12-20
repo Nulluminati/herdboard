@@ -537,6 +537,12 @@ def nested_state(record: dict, key: str) -> dict:
     return value if isinstance(value, dict) else {}
 
 
+def text_state(record: dict, key: str) -> str | None:
+    """Treat a missing, empty or non-text state in starts.json as absent."""
+    value = record.get(key)
+    return value if isinstance(value, str) and value else None
+
+
 def find_record(ref):
     """The start record of a card as (key, record), or None. Linear records are keyed by issue ID."""
     records = _read(state_dir() / "starts.json")
@@ -554,7 +560,7 @@ def go_to_workspace(ref):
     found = find_record(ref)
     record = found[1] if found else {}
     if record.get("mode") in (REPOLESS, NEW_REPO):
-        path = record.get("worktree_path")
+        path = text_state(record, "worktree_path")
         if not path or not record.get("workspace_id") or not Path(path).exists():
             raise StartError(f"{ref} has no work folder; start the card first", "not_started")
         workspaces = herdr("workspace", "list").get("workspaces") or []
@@ -565,7 +571,7 @@ def go_to_workspace(ref):
         if herdr("workspace", "focus", workspace_id, tolerated=("workspace_not_found",)) is None:
             raise StartError(f"Herdr has no open workspace for {ref}; start the card to open it", "workspace_closed")
         return {"ref": ref, "workspace_id": workspace_id}
-    path = record.get("worktree_path")
+    path = text_state(record, "worktree_path")
     if not path or not record.get("checkout") or not Path(path).exists():
         raise StartError(f"{ref} has no worktree; start the card first", "not_started")
     listed = herdr("worktree", "list", "--cwd", record["checkout"], "--trust-repository")
@@ -649,7 +655,7 @@ def archive_blocker(ref) -> str | None:
     if found is None:
         return None
     record = found[1]
-    path = record.get("worktree_path")
+    path = text_state(record, "worktree_path")
     if path and Path(path).exists():
         if record.get("mode") in (REPOLESS, NEW_REPO):
             return f"its work folder still exists at {path}. Finish the card first"
@@ -894,7 +900,7 @@ def mark_removed(cards):
         record = records.get(card.ref)
         if not isinstance(record, dict):
             record = next((r for r in records.values() if isinstance(r, dict) and r.get("ref") == card.ref), {})
-        path = record.get("worktree_path")
+        path = text_state(record, "worktree_path")
         card.repoless = record.get("mode") == REPOLESS and bool(path)
         card.worktree_removed = bool(path and not Path(path).exists())
         card.worktree = bool(path and Path(path).exists())
@@ -932,9 +938,10 @@ def new_comments_label(count: int, more: bool = False) -> str:
 def _reviewed(record) -> str | None:
     """The last agent review: `reviewed` while the worktree HEAD is its commit, `new commits` after it."""
     saved = record.get("agent_reviewed")
-    if not isinstance(saved, dict) or not saved.get("head"):
+    path = text_state(record, "worktree_path")
+    if not isinstance(saved, dict) or not saved.get("head") or not path:
         return None
-    head = _git(Path(record["worktree_path"]), "rev-parse", "HEAD")
+    head = _git(Path(path), "rev-parse", "HEAD")
     if not head:
         return None
     return "reviewed" if head == saved["head"] else "new commits"
@@ -995,7 +1002,7 @@ class Starter:
         """Stop an option that would replace a repository start whose worktree still exists."""
         found = find_record(card.ref)
         record = found[1] if found else {}
-        path = record.get("worktree_path")
+        path = text_state(record, "worktree_path")
         if record.get("mode") not in (None, REPO) or not path or not Path(path).exists():
             return
         raise StartError(
@@ -1196,7 +1203,7 @@ class Starter:
         """Open the card's worktree workspace. With focus False it opens in the background."""
         listed = herdr("worktree", "list", "--cwd", str(checkout), "--trust-repository")
         worktrees = listed.get("worktrees", [])
-        stored = record.get("worktree_path")
+        stored = text_state(record, "worktree_path")
         path = stored if stored and Path(stored).exists() else None
         if path is None:
             output = _git(checkout, "worktree", "list", "--porcelain") or ""
@@ -1273,7 +1280,7 @@ class Starter:
             brief_text(
                 card,
                 repository=record.get("repository") or "",
-                worktree=record["worktree_path"],
+                worktree=text_state(record, "worktree_path") or "",
                 branch=record.get("branch") or "",
                 base=record.get("base") or "",
                 command=herdboard_command(self.config_file),
@@ -1407,7 +1414,7 @@ class Starter:
         with _lock(".start-" + lock_key + ".lock"):
             key, record = find_record(card.ref)
             verified = verification.check_plan(self.config, card.ref)
-            worktree = record.get("worktree_path")
+            worktree = text_state(record, "worktree_path")
             if not worktree or not Path(worktree).exists():
                 raise StartError(
                     f"{card.ref} has no worktree, so the factory has no work to continue. "
@@ -1702,7 +1709,8 @@ class Starter:
             if not isinstance(record, dict) or not isinstance(record.get("steps_done"), list):
                 record = {"steps_done": []}
                 raise IoError(f"{state_path}: invalid start record")
-            if record.get("worktree_path") and not Path(record["worktree_path"]).exists():
+            path = text_state(record, "worktree_path")
+            if path and not Path(path).exists():
                 # The worktree is gone; keep where the card's repository lives.
                 record = {"steps_done": [], **{k: record[k] for k in ("repository", "checkout") if k in record}}
             elif record.get("mode") not in (None, REPO):

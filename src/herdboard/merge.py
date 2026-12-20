@@ -47,6 +47,7 @@ from .start import (
     notify,
     safe_key,
     state_dir,
+    text_state,
     work_folder,
 )
 
@@ -237,11 +238,15 @@ def read_pr_feedback(answer: dict) -> dict:
 
 def _read_pr(record) -> dict | None:
     """The pull request feedback of a start record, or None when `gh` cannot read it."""
-    match = PR_URL.match(record["pr_url"])
+    url = text_state(record, "pr_url")
+    checkout = text_state(record, "checkout")
+    if url is None or checkout is None:
+        return None
+    match = PR_URL.match(url)
     if match is None:
         return None
     result = _gh(
-        record["checkout"],
+        checkout,
         "api",
         "graphql",
         "-f",
@@ -427,12 +432,12 @@ def refresh_pr_states(now: float | None = None, store=None, config_file: Path | 
         return
     states = {}
     for key, record in records.items():
-        if not (
-            isinstance(record, dict)
-            and record.get("pr_url")
-            and record.get("pr_state") == "open"
-            and now - record.get("pr_checked", 0) >= PR_CHECK_SECONDS
-        ):
+        if not isinstance(record, dict):
+            continue
+        checked = record.get("pr_checked", 0)
+        if isinstance(checked, bool) or not isinstance(checked, (int, float)):
+            checked = 0
+        if not (record.get("pr_url") and record.get("pr_state") == "open" and now - checked >= PR_CHECK_SECONDS):
             continue
         try:
             feedback = _read_pr(record)
@@ -508,7 +513,7 @@ def refresh_pr_states(now: float | None = None, store=None, config_file: Path | 
                 record["ref"],
                 pr_url=record["pr_url"],
                 checkout=record.get("checkout"),
-                worktree=record.get("worktree_path"),
+                worktree=text_state(record, "worktree_path"),
                 branch=record.get("branch"),
                 base=record.get("base"),
             )
@@ -680,8 +685,9 @@ class Merger:
         mode = mode or self.mode(card, record)
         if rewrite and mode != "pr":
             raise MergeError("--rewrite works only for a pull request", "usage")
-        worktree = Path(record.get("worktree_path") or "")
-        if not record.get("worktree_path") or not worktree.exists():
+        path = text_state(record, "worktree_path")
+        worktree = Path(path) if path else None
+        if worktree is None or not worktree.exists():
             raise MergeError(f"The worktree of {ref} was removed; run `herdboard start {ref}` again", "not_started")
         branch, base, checkout = record["branch"], record["base"], Path(record["checkout"])
         with _lock(".start-" + safe_key(key) + ".lock"):
@@ -802,7 +808,8 @@ class Merger:
             target = f"{branch} is not merged into {base}"
         if not merged and not force:
             raise MergeError(f"{target}. Merge it first, or use --force.", "not_merged")
-        worktree = Path(record["worktree_path"]) if record.get("worktree_path") else None
+        path = text_state(record, "worktree_path")
+        worktree = Path(path) if path else None
         present = worktree is not None and worktree.exists()
         if present and _dirty(worktree):
             raise MergeError(f"{worktree} has uncommitted changes. Commit or remove them first.", "worktree_dirty")
@@ -845,7 +852,8 @@ class Merger:
 
     def _finish_repoless(self, card, ref, key, record):
         """Close the card's workspace, delete its card folder, and move the card to Done."""
-        folder = Path(record["worktree_path"]) if record.get("worktree_path") else None
+        path = text_state(record, "worktree_path")
+        folder = Path(path) if path else None
         expected = work_folder(self.config, ref)
         if folder is not None and folder.resolve() != expected.resolve():
             # The record is the user's file: delete only the folder that belongs to this card.

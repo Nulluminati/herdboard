@@ -491,6 +491,18 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual([(f["level"], f["path"]) for f in found], [("warning", str(path))] * len(states))
         self.assertCountEqual([f["message"] for f in found], [f"invalid {key} for t123" for key in states])
 
+    def test_non_number_pr_checked_is_state_invalid(self):
+        path = self.state_file(
+            "starts.json",
+            {"t123": {"pr_checked": "yesterday"}, "t456": {"pr_checked": True}},
+        )
+        found = self.findings("state_invalid")
+        self.assertEqual([(f["level"], f["path"]) for f in found], [("warning", str(path))] * 2)
+        self.assertCountEqual(
+            [f["message"] for f in found],
+            ["invalid pr_checked for t123", "invalid pr_checked for t456"],
+        )
+
     def test_corrupt_state_files_reported_together(self):
         paths = [self.state_file(name, []) for name in ("starts.json", "checkouts.json", "org/user/promotions.json")]
         found = self.findings("state_invalid", expect=1)

@@ -1077,7 +1077,8 @@ def _stop_reason(store, ref, folder: Path, linear_card=None) -> tuple[str | None
             return "Factory stopped: the card left the board.", record, None
         if card.checked or card.archived:
             return "Factory stopped: the card was finished.", record, card
-    if not Path(record["worktree_path"]).exists():
+    worktree = start_module.text_state(record, "worktree_path")
+    if not worktree or not Path(worktree).exists():
         return "Factory stopped: the worktree was removed.", record, card
     return None, record, card
 

@@ -23,7 +23,7 @@ from .config import thinking_levels
 from .files import NotRegularFile, is_regular, open_regular
 from .model import HerdboardError, commit_type
 from .prompts import Prompts, for_card, log_use
-from .start import Starter, _lock, _read, _write, agent_live, find_record, herdr, safe_key, state_dir
+from .start import Starter, _lock, _read, _write, agent_live, find_record, herdr, safe_key, state_dir, text_state
 
 # Writing a description takes minutes; the worker gives up after this.
 WRITE_TIMEOUT_SECONDS = 30 * 60
@@ -419,8 +419,9 @@ def sync(merger, ref: str, fetch: bool = False) -> dict:
     """
     card, ref, key, record = merger._started(ref)
     merger._require_repository(ref, record)
-    worktree = Path(record.get("worktree_path") or "")
-    if not record.get("worktree_path") or not worktree.exists():
+    path = text_state(record, "worktree_path")
+    worktree = Path(path) if path else None
+    if worktree is None or not worktree.exists():
         raise merge.MergeError(f"The worktree of {ref} was removed; run `herdboard start {ref}` again", "not_started")
     branch, base = record["branch"], record["base"]
     with _lock(".start-" + safe_key(key) + ".lock"):

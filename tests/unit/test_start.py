@@ -319,6 +319,16 @@ class StartTests(unittest.TestCase):
         self.assertFalse(card.worktree)
         self.assertEqual(card.column, "In progress")
 
+    def test_a_non_text_worktree_path_counts_as_absent(self):
+        start._write(start.state_dir() / "starts.json", {self.card.ref: {"worktree_path": 123}})
+        card = self.store.show(self.card.ref)
+        start.mark_removed([card])
+        self.assertFalse(card.repoless)
+        self.assertFalse(card.worktree_removed)
+        self.assertFalse(card.worktree)
+        self.assertIsNone(card.agent)
+        self.assertIsNone(card.reviewed)
+
     def reviewed_record(self, head):
         """A started card whose worktree is the test repository, with a saved agent review of `head`."""
         self.starter.start(self.card.ref, no_agent=True)

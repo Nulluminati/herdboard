@@ -528,6 +528,34 @@ class PullRequestStateTests(OpenPullRequestTestCase):
         merge.refresh_pr_states()
         self.assertEqual(self.records()[self.card.ref]["pr_state"], "open")
 
+    def test_non_number_pr_checked_counts_as_absent(self):
+        for checked, now in (("yesterday", 1000), (True, 60), (None, 1000), ([], 1000), ({}, 1000)):
+            with self.subTest(checked=checked):
+                path = start.state_dir() / "starts.json"
+                records = json.loads(path.read_text())
+                records[self.card.ref]["pr_checked"] = checked
+                path.write_text(json.dumps(records))
+                self.gh.calls.clear()
+                merge.refresh_pr_states(now=now)
+                self.assertEqual(len(self.gh.calls), 1)
+                self.assertEqual(self.records()[self.card.ref]["pr_checked"], now)
+
+    def test_a_record_without_a_checkout_does_not_stop_the_poll(self):
+        path = start.state_dir() / "starts.json"
+        path.write_text(
+            json.dumps(
+                {
+                    self.card.ref: {
+                        "pr_url": "https://github.com/acme/api/pull/7",
+                        "pr_state": "open",
+                        "pr_checked": "yesterday",
+                    }
+                }
+            )
+        )
+        merge.refresh_pr_states(now=1000)
+        self.assertEqual(self.records()[self.card.ref]["pr_checked"], 1000)
+
     def test_the_board_card_shows_the_state_and_a_left_worktree(self):
         card = self.store.show(self.card.ref)
         start.mark_removed([card])

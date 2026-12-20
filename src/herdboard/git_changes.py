@@ -124,8 +124,9 @@ def mark(cards) -> None:
         record = records.get(card.ref)
         if not isinstance(record, dict):
             record = next((r for r in records.values() if isinstance(r, dict) and r.get("ref") == card.ref), None)
-        if record and record.get("worktree_path"):
-            jobs.append((card, Path(record["worktree_path"]), record.get("base"), record.get("branch")))
+        path = start.text_state(record, "worktree_path") if record else None
+        if path:
+            jobs.append((card, Path(path), record.get("base"), record.get("branch")))
     found = {}
     if jobs:
         with ThreadPoolExecutor(max_workers=min(MAX_WORKERS, len(jobs))) as pool:

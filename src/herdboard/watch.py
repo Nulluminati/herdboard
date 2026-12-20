@@ -152,7 +152,7 @@ def branch_head(ref: str) -> str | None:
     found = start.find_record(ref)
     if found is None:
         return None
-    worktree = found[1].get("worktree_path")
+    worktree = start.text_state(found[1], "worktree_path")
     if not worktree:
         return None
     return git_changes.head(Path(worktree))
