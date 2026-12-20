@@ -19,6 +19,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from .files import open_regular
 from .verification import load_json
 
 NAME = "findings.json"
@@ -149,7 +150,7 @@ def parse(text: str) -> Findings:
 def load(path: Path) -> Findings:
     """The findings in the file at `path`. Raises FindingsError for a missing, large or invalid file."""
     try:
-        with path.open("rb") as handle:
+        with open_regular(path) as handle:
             data = handle.read(MAX_BYTES + 1)
     except OSError as error:
         raise FindingsError([f"{path} cannot be read: {error}."]) from None

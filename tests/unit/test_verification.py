@@ -217,6 +217,16 @@ class ReportTests(EvidenceTestCase):
         (self.evidence / "verification.json").write_text(" " * (verification.MAX_REPORT_BYTES + 1))
         self.assertIn("larger than", self.problems())
 
+    def test_a_report_that_is_not_a_regular_file_is_refused(self):
+        self.evidence.mkdir(parents=True)
+        os.mkfifo(self.evidence / "verification.json")
+        self.assertIn("verification.json: not a regular file", self.problems())
+        (self.evidence / "verification.json").unlink()
+        real = self.evidence / "real.json"
+        real.write_text("{}")
+        os.symlink(real, self.evidence / "verification.json")
+        self.assertIn("verification.json: not a regular file", self.problems())
+
     def test_an_untracked_name_does_not_hide_a_missing_report(self):
         self.assertIn("no verification.json", self.problems(dirty=["?? x-verification.json"]))
 
@@ -586,6 +596,23 @@ class GateTests(EvidenceTestCase):
         self.assertEqual(verification.approval_verdict(path), "changes needed")
         path.write_text("{ nope")
         self.assertEqual(verification.approval_verdict(path), "unknown")
+
+    def test_an_approval_that_is_not_a_regular_file_is_refused(self):
+        self.report()
+        report = self.validate()
+        path = self.approver / "approval.json"
+        os.mkfifo(path)
+        self.assertEqual(verification.approval_verdict(path), "unknown")
+        self.assertIn("approval.json: not a regular file", verification.approval_file_problems(self.contract, path))
+        effective, reasons, _ = verification.gate(self.contract, report, path)
+        self.assertEqual(effective, "changes needed")
+        self.assertTrue(any("not a regular file" in reason for reason in reasons), reasons)
+        path.unlink()
+        real = self.approver / "real.json"
+        real.write_text(json.dumps(approval()))
+        os.symlink(real, path)
+        self.assertEqual(verification.approval_verdict(path), "unknown")
+        self.assertIn("approval.json: not a regular file", verification.approval_file_problems(self.contract, path))
 
 
 class LoadJsonTests(unittest.TestCase):

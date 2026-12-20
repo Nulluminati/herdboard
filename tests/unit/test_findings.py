@@ -2,6 +2,7 @@
 
 import copy
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -122,6 +123,21 @@ class LoadTests(unittest.TestCase):
     def test_a_file_too_large_is_invalid(self):
         self.path.write_text(" " * (findings.MAX_BYTES + 1))
         self.assertIn("larger than", findings.problems_of(self.path)[0])
+
+    def test_a_fifo_or_symlink_is_refused_not_read(self):
+        os.mkfifo(self.path)
+        with self.assertRaises(findings.FindingsError) as raised:
+            findings.load(self.path)
+        self.assertIn("not a regular file", str(raised.exception))
+        self.assertTrue(any("not a regular file" in problem for problem in findings.problems_of(self.path)))
+        self.path.unlink()
+        real = self.root / "real.json"
+        real.write_text(json.dumps(VALID))
+        self.path.symlink_to(real)
+        with self.assertRaises(findings.FindingsError) as raised:
+            findings.load(self.path)
+        self.assertIn("not a regular file", str(raised.exception))
+        self.assertTrue(any("not a regular file" in problem for problem in findings.problems_of(self.path)))
 
 
 if __name__ == "__main__":

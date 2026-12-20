@@ -20,6 +20,7 @@ from . import activity, costs, merge, pi_extensions
 from . import start as start_module
 from .agent_review import _notify, _reviewer_status, reviewer_arguments, start_worker
 from .config import thinking_levels
+from .files import NotRegularFile, is_regular, open_regular
 from .model import HerdboardError, commit_type
 from .prompts import Prompts, for_card, log_use
 from .start import Starter, _lock, _read, _write, agent_live, find_record, herdr, safe_key, state_dir
@@ -224,7 +225,7 @@ def _wait_for_text(path: Path, pane: str, who: str) -> None:
         status = _reviewer_status(pane)
         # Herdr can take a moment to detect a new agent, so only a writer that was seen can stop.
         seen = seen or status is not None
-        if path.exists() and status in (None, "idle", "done"):
+        if is_regular(path) and status in (None, "idle", "done"):
             return
         if seen and status is None:
             raise merge.MergeError(f"The {who} stopped before it wrote {path}", "pr_failed")
@@ -275,8 +276,15 @@ def _settle(ref: str, **updates) -> dict | None:
 
 def _push_text(worktree: Path, branch: str, base: str, folder: Path, linear_url: str | None) -> tuple[str, Path]:
     """Parse `pr.md`, push the branch, and write the GitHub body next to it. Returns the title and body file."""
-    # An agent wrote the file, and the text goes to GitHub: a replacement character is better than no pull request.
-    title, body = parse((folder / "pr.md").read_text(encoding="utf-8", errors="replace"), linear_url)
+    path = folder / "pr.md"
+    try:
+        with open_regular(path) as handle:
+            # An agent wrote the file, and the text goes to GitHub: a replacement character is better than
+            # no pull request.
+            text = handle.read().decode("utf-8", errors="replace")
+    except NotRegularFile as error:
+        raise merge.MergeError(f"{path}: {error}", "pr_failed") from None
+    title, body = parse(text, linear_url)
     merge.push_branch(worktree, branch, base)
     body_file = folder / "body.md"
     body_file.write_text(body, encoding="utf-8")

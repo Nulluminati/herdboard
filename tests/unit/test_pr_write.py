@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import os
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -383,6 +384,31 @@ class WaitTests(PrWriteTestCase):
         self.assertIn("no title", self.errors.getvalue())
         self.assertEqual(self.calls("notification", "show")[-1][2], f"PR for {self.card.ref} not opened")
         self.assertNotIn("pr_write", self.records()[self.card.ref])
+
+    def test_a_fifo_or_symlink_description_is_refused_not_read(self):
+        self.fake.findings = None
+        self.request()
+        path = self.folder / "pr.md"
+        os.mkfifo(path)
+        with self.assertRaises(merge.MergeError) as raised:
+            pr_write._push_text(self.worktree, self.branch, self.main_branch(), self.folder, None)
+        self.assertEqual(raised.exception.code, "pr_failed")
+        self.assertIn("not a regular file", str(raised.exception))
+        path.unlink()
+        real = self.folder / "real.md"
+        real.write_text(PR_TEXT)
+        path.symlink_to(real)
+        with self.assertRaises(merge.MergeError) as raised:
+            pr_write._push_text(self.worktree, self.branch, self.main_branch(), self.folder, None)
+        self.assertIn("not a regular file", str(raised.exception))
+
+    def test_the_worker_does_not_accept_a_fifo_description(self):
+        self.fake.findings = None
+        self.request()
+        os.mkfifo(self.folder / "pr.md")
+        with patch.object(pr_write, "WRITE_TIMEOUT_SECONDS", 0):
+            self.assertEqual(self.wait(), 1)
+        self.assertIn("did not finish", self.log()[-1])
 
     def test_a_description_that_is_not_utf8_opens_with_the_byte_replaced(self):
         self.fake.findings = None

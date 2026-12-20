@@ -24,6 +24,7 @@ from pathlib import Path
 
 from . import attachments
 from .config import LENSES
+from .files import open_regular
 from .model import HerdboardError
 
 VERSION = 1
@@ -351,8 +352,9 @@ def _word(value):
 
 
 def _read_bounded(path: Path, limit: int) -> bytes:
-    """At most `limit` bytes; raises ValueError for a larger file."""
-    with path.open("rb") as handle:
+    """At most `limit` bytes; raises ValueError for a larger file and NotRegularFile for a symlink or a
+    path that is not a regular file."""
+    with open_regular(path) as handle:
         data = handle.read(limit + 1)
     if len(data) > limit:
         raise ValueError(f"{path.name} is larger than {limit // 1024} KB")

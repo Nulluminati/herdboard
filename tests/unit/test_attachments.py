@@ -107,6 +107,22 @@ class AttachmentTests(unittest.TestCase):
         plan = self.homes["t3m9"] / "attachments" / "plan.md"
         self.assertEqual(attachments.plan_path(self.store.config, "t3m9"), plan)
 
+    def test_a_plan_that_is_not_a_regular_file_is_refused(self):
+        plan = self.homes["t3m9"] / "attachments" / "plan.md"
+        plan.parent.mkdir(parents=True)
+        os.mkfifo(plan)
+        with self.assertRaises(HerdboardError) as raised:
+            attachments.plan_text(self.store.config, "t3m9")
+        self.assertIn("not a regular file", str(raised.exception))
+        self.assertIsNone(attachments.plan_for_agent(self.store, "t3m9"))
+        plan.unlink()
+        real = self.root / "real.md"
+        real.write_text("# Plan\n", encoding="utf-8")
+        plan.symlink_to(real)
+        with self.assertRaises(HerdboardError) as raised:
+            attachments.plan_text(self.store.config, "t3m9")
+        self.assertIn("not a regular file", str(raised.exception))
+
     def test_a_plan_that_is_not_utf8_text_is_refused(self):
         image = self.root / "photo.png"
         image.write_bytes(b"\x89PNG\r\n\x1a\n\xff\xfe")

@@ -14,6 +14,7 @@ from pathlib import Path
 
 from . import activity
 from .config import Config
+from .files import open_regular
 from .model import IoError, NotFoundError
 from .paths import LogUsageError, card_dir, data_dir
 
@@ -188,7 +189,8 @@ def plan_text(config: Config, ref: str) -> str | None:
     """The card's plan, or None when it has none."""
     path = plan_path(config, ref)
     try:
-        return path.read_text(encoding="utf-8")
+        with open_regular(path) as handle:
+            return handle.read().decode("utf-8")
     except FileNotFoundError:
         return None
     except (OSError, UnicodeDecodeError) as error:
