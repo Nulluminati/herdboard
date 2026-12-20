@@ -551,7 +551,8 @@ def _wait_for_findings(path: Path, pane: str, kind: str) -> findings.Findings:
 
 
 def _forget(ref: str, folder: Path, reviewed: dict | None = None) -> dict | None:
-    """Remove only this review, returning the start record (None when it is gone).
+    """Remove only this review, returning the start record when it is still the current review.
+    Return None when the card is gone or another review replaced this one.
     With `reviewed`, save it as the card's last agent review: its HEAD commit and findings.
 
     A late worker must not clear a retry's review from the card's start record.
@@ -564,7 +565,7 @@ def _forget(ref: str, folder: Path, reviewed: dict | None = None) -> dict | None
         key, record = found
         running = start_module.nested_state(record, "agent_review")
         if not running or Path(running["folder"]) != folder:
-            return record
+            return None
         records = _read(path)
         record.pop("agent_review", None)
         if reviewed is not None:
@@ -598,7 +599,7 @@ def wait(store, ref, folder: Path, writer=None, config_file: Path | None = None)
     reviewed = {"head": review["head"], "findings": str(path)} if error is None and review.get("head") else None
     record = _forget(ref, folder, reviewed)
     if record is None:
-        return 0  # The card was finished during the review.
+        return 0  # The card was finished or another review replaced this one during the review.
     delivery_error = None
     counts = f"{found.confirmed} problems, {len(found.questions)} questions" if found else ""
     if error is None:

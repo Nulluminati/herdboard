@@ -865,18 +865,67 @@ class WaitTests(AgentReviewTestCase):
         second = self.request()
         self.fake.reviewer_states = ["working", None]
         self.fake.findings = None
+        log_before = self.log()
+        notifications_before = len(self.calls("notification", "show"))
         with (
             contextlib.redirect_stderr(io.StringIO()),
             patch.object(
                 agent_review, "_wait_for_findings", side_effect=review.ReviewError("Reviewer stopped", "review_failed")
             ),
         ):
-            self.assertEqual(agent_review.wait(self.store, self.card.ref, Path(first["folder"])), 1)
+            self.assertEqual(agent_review.wait(self.store, self.card.ref, Path(first["folder"])), 0)
+        self.assertEqual(self.log(), log_before)
+        self.assertEqual(len(self.calls("notification", "show")), notifications_before)
         self.assertEqual(self.records()[self.card.ref]["agent_review"]["folder"], second["folder"])
         self.fake.reviewer_states = ["idle"]
         (self.folder / "findings.json").write_text(NO_FINDINGS)
         self.assertEqual(self.wait(), 0)
         self.assertIn(str(self.folder / "findings.json"), self.calls("agent", "prompt")[-1][3])
+
+    def test_a_late_successful_worker_does_not_deliver_the_replaced_review(self):
+        first = self.request(then_hunk=True)
+        self.fake.reviewer_states = [None]
+        second = self.request()
+        first_folder = Path(first["folder"])
+        (first_folder / "findings.json").write_text(self.fake.findings)
+        log_before = self.log()
+        prompts_before = len(self.calls("agent", "prompt"))
+        notifications_before = len(self.calls("notification", "show"))
+        self.fake.reviewer_states = ["idle"]
+        self.fake.reviewer_pane = first["pane_id"]
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(agent_review.wait(self.store, self.card.ref, first_folder), 0)
+        self.assertEqual(self.log(), log_before)
+        self.assertEqual(len(self.calls("agent", "prompt")), prompts_before)
+        self.assertEqual(len(self.calls("notification", "show")), notifications_before)
+        self.assertEqual(self.calls("plugin", "action", "invoke"), [])
+        self.assertIn(["pane", "close", first["pane_id"]], self.calls("pane", "close"))
+        record = self.records()[self.card.ref]
+        self.assertEqual(record["agent_review"]["folder"], second["folder"])
+        self.assertNotIn("agent_reviewed", record)
+
+    def test_a_late_worker_after_the_retry_finished_does_not_deliver(self):
+        first = self.request()
+        self.fake.reviewer_states = [None]
+        self.request()
+        first_folder = Path(first["folder"])
+        (first_folder / "findings.json").write_text(self.fake.findings)
+        self.fake.reviewer_states = ["idle"]
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(self.wait(), 0)
+        record_before = self.records()[self.card.ref]
+        log_before = self.log()
+        prompts_before = len(self.calls("agent", "prompt"))
+        notifications_before = len(self.calls("notification", "show"))
+        self.fake.reviewer_states = ["idle"]
+        self.fake.reviewer_pane = first["pane_id"]
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(agent_review.wait(self.store, self.card.ref, first_folder), 0)
+        self.assertEqual(self.log(), log_before)
+        self.assertEqual(len(self.calls("agent", "prompt")), prompts_before)
+        self.assertEqual(len(self.calls("notification", "show")), notifications_before)
+        self.assertEqual(self.records()[self.card.ref], record_before)
+        self.assertNotIn("agent_review", self.records()[self.card.ref])
 
     def test_delivery_failure_is_not_reported_as_success(self):
         self.request()
