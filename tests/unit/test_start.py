@@ -1386,6 +1386,15 @@ class NoRepositoryStartTests(unittest.TestCase):
         self.assertEqual(sum(c[:2] == ["workspace", "create"] for c in self.fake.calls), 1)
         self.assertEqual(sum(c[:2] == ["agent", "start"] for c in self.fake.calls), 1)
 
+    def test_a_workspace_id_that_now_holds_another_label_is_not_reused(self):
+        self.starter.start(self.card.ref, no_repo=True, no_agent=True)
+        self.fake.folder_workspaces[0]["label"] = "t999"
+        self.fake.calls.clear()
+        again = self.starter.start(self.card.ref, no_repo=True, no_agent=True)
+        self.assertEqual(again["workspace_id"], "x2")
+        create = next(c for c in self.fake.calls if c[:2] == ["workspace", "create"])
+        self.assertEqual(create[create.index("--label") + 1], self.card.ref)
+
     def test_a_stored_repoless_mode_needs_no_flag(self):
         self.starter.start(self.card.ref, no_repo=True)
         self.starter.start(self.card.ref)
@@ -1448,6 +1457,15 @@ class NoRepositoryStartTests(unittest.TestCase):
         self.fake.calls.clear()
         self.assertEqual(start.go_to_workspace(self.card.ref), {"ref": self.card.ref, "workspace_id": "x1"})
         self.assertIn(["workspace", "focus", "x1"], self.fake.calls)
+
+    def test_go_to_workspace_does_not_focus_a_workspace_with_another_label(self):
+        self.starter.start(self.card.ref, no_repo=True, no_agent=True)
+        self.fake.folder_workspaces[0]["label"] = "t999"
+        self.fake.calls.clear()
+        with self.assertRaises(start.StartError) as raised:
+            start.go_to_workspace(self.card.ref)
+        self.assertEqual(raised.exception.code, "workspace_closed")
+        self.assertFalse(any(c[:2] == ["workspace", "focus"] for c in self.fake.calls))
 
     def test_mark_removed_reads_the_card_folder(self):
         self.starter.start(self.card.ref, no_repo=True, no_agent=True)
@@ -1611,9 +1629,31 @@ class NewRepositoryStartTests(unittest.TestCase):
         self.assertTrue(Path(record["worktree_path"]).exists())
 
     def test_leaving_the_card_folder_records_the_cost_before_its_workspace_closes(self):
+        self.fake.folder_workspaces.append({"workspace_id": "x5", "label": self.card.ref, "cwd": str(self.root)})
         with mark_captures(self.fake.calls):
-            self.starter._forget_card_folder(self.card.ref, {"workspace_id": "x5", "pane_id": "x5:p1"})
+            self.starter._forget_card_folder(
+                self.card.ref, {"mode": "new_repo", "workspace_id": "x5", "pane_id": "x5:p1"}
+            )
         self.assertTrue(before(self.fake.calls, ["cost", "capture", self.card.ref], ["workspace", "close", "x5"]))
+
+    def test_leaving_the_card_folder_does_not_close_a_workspace_with_another_label(self):
+        self.fake.folder_workspaces.append({"workspace_id": "x5", "label": "t999", "cwd": str(self.root)})
+        self.starter._forget_card_folder(self.card.ref, {"mode": "new_repo", "workspace_id": "x5", "pane_id": "x5:p1"})
+        self.assertFalse(any(c[:2] == ["workspace", "close"] for c in self.fake.calls))
+
+    def test_a_new_repo_workspace_id_with_another_label_is_not_reused(self):
+        path = self.root / "planned-stale"
+        prepared = self.starter.prepare(
+            self.card, None, self.card.ref, new_repo=path, move_parent=False, check_column=False
+        )
+        self.assertEqual(prepared["mode"], "new_repo")
+        workspaces = [{"workspace_id": prepared["workspace_id"], "label": "t999"}]
+        self.assertIsNone(start._record_workspace(prepared, self.card.ref, workspaces))
+        self.fake.folder_workspaces[0]["label"] = "t999"
+        result = self.starter._repoless_workspace(
+            self.card.ref, start.work_folder(self.config, self.card.ref), prepared
+        )
+        self.assertNotEqual(result["workspace_id"], prepared["workspace_id"])
 
     def test_a_new_repository_board_merges_locally_even_with_global_pr(self):
         self.store.config.merge = "pr"

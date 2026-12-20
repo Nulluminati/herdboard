@@ -439,10 +439,21 @@ def open_workspace(checkout, repo: str, number: int, title: str) -> dict:
     record = record if isinstance(record, dict) else None
     branch = f"pr/{number}"
     if record and Path(record.get("worktree_path") or "").exists():
-        if record.get("workspace_id") and herdr(
-            "workspace", "get", record["workspace_id"], tolerated=("workspace_not_found",)
-        ):
-            return record
+        workspaces = herdr("workspace", "list").get("workspaces") or []
+        workspace = start._matching_workspace(workspaces, record.get("workspace_id"), path=record.get("worktree_path"))
+        if workspace is not None:
+            workspace_id = workspace["workspace_id"]
+            if workspace_id == record.get("workspace_id"):
+                return record
+            info = herdr("workspace", "get", workspace_id, tolerated=("workspace_not_found",)) or {}
+            root = (info.get("root_pane") or {}).get("pane_id")
+            if not root:
+                panes = herdr("pane", "list", "--workspace", workspace_id).get("panes", [])
+                root = panes[0]["pane_id"] if panes else None
+            if root:
+                record.update(workspace_id=workspace_id, pane_id=root, hunk_pane=None, hunk_session=None)
+                save(key, record)
+                return record
         result = herdr(
             "worktree",
             "open",
@@ -1077,12 +1088,16 @@ def refresh(key: str) -> dict:
 
 def go(key: str) -> dict:
     record = find(key)
+    workspace = None
+    if record.get("workspace_id"):
+        workspaces = herdr("workspace", "list").get("workspaces") or []
+        workspace = start._matching_workspace(workspaces, record.get("workspace_id"), path=record.get("worktree_path"))
     if (
-        not record.get("workspace_id")
-        or herdr("workspace", "focus", record["workspace_id"], tolerated=("workspace_not_found",)) is None
+        workspace is None
+        or herdr("workspace", "focus", workspace["workspace_id"], tolerated=("workspace_not_found",)) is None
     ):
         raise PrReviewError(f"Herdr has no open workspace for {key}; review it again to open it", "workspace_closed")
-    return {"key": key, "workspace_id": record["workspace_id"]}
+    return {"key": key, "workspace_id": workspace["workspace_id"]}
 
 
 def finish(key: str, force: bool = False) -> dict:
@@ -1109,14 +1124,20 @@ def finish(key: str, force: bool = False) -> dict:
                 )
         # The worktree goes first: when Herdr or Git refuses it, Hunk and its notes are still there.
         removed = False
+        workspace = None
         if record.get("workspace_id"):
+            workspaces = herdr("workspace", "list").get("workspaces") or []
+            workspace = start._matching_workspace(
+                workspaces, record.get("workspace_id"), path=record.get("worktree_path")
+            )
+        if workspace is not None:
             try:
                 removed = (
                     herdr(
                         "worktree",
                         "remove",
                         "--workspace",
-                        record["workspace_id"],
+                        workspace["workspace_id"],
                         "--trust-repository",
                         *(["--force"] if force else []),
                         tolerated=("workspace_not_found",),

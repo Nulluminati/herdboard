@@ -13,6 +13,8 @@ class FakeHerdr:
         self.branches = {}
         self.closed = set()
         self.created = 0
+        # Workspaces that `workspace create` opened from a card folder.
+        self.folder_workspaces = []
         # Further `agent list` entries, such as agent panes with cost tokens.
         self.cost_agents = []
 
@@ -27,13 +29,17 @@ class FakeHerdr:
             )
         result = {}
         if operation == "workspace list":
-            result = {
-                "workspaces": [
-                    {"workspace_id": w["open_workspace_id"], "worktree": {"checkout_path": w["path"]}}
-                    for w in self.worktrees
-                    if isinstance(w.get("open_workspace_id"), str) and w["open_workspace_id"] not in self.closed
-                ]
-            }
+            spaces = [
+                {"workspace_id": w["open_workspace_id"], "worktree": {"checkout_path": w["path"]}}
+                for w in self.worktrees
+                if isinstance(w.get("open_workspace_id"), str) and w["open_workspace_id"] not in self.closed
+            ]
+            spaces += [
+                {"workspace_id": w["workspace_id"], "label": w["label"]}
+                for w in self.folder_workspaces
+                if w["workspace_id"] not in self.closed and w.get("label") is not None
+            ]
+            result = {"workspaces": spaces}
         elif operation == "agent list":
             agents = [{"name": None, "pane_id": "w9:p1", "workspace_id": "w9"}] if self.agent else []
             result = {"agents": agents + self.cost_agents}
@@ -68,6 +74,9 @@ class FakeHerdr:
         elif operation == "workspace create":
             self.created += 1
             workspace = f"x{self.created}"
+            cwd = args[args.index("--cwd") + 1] if "--cwd" in args else None
+            label = args[args.index("--label") + 1] if "--label" in args else None
+            self.folder_workspaces.append({"workspace_id": workspace, "label": label, "cwd": cwd})
             result = {"workspace": {"workspace_id": workspace}, "root_pane": {"pane_id": workspace + ":p1"}}
         elif operation == "workspace close":
             self.closed.add(args[2])

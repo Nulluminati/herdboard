@@ -34,6 +34,7 @@ from .start import (
     StartError,
     _git,
     _lock,
+    _matching_workspace,
     _read,
     _write,
     agent_model,
@@ -347,15 +348,25 @@ def _git_status(worktree: Path) -> str | None:
     return None if result.returncode else result.stdout
 
 
+def _planner_workspace(record: dict, ref: str, workspaces: list[dict]):
+    """The planner's open workspace, only when its label or worktree path still matches the record."""
+    if record.get("repoless"):
+        return _matching_workspace(workspaces, record.get("workspace_id"), label=f"plan {ref}")
+    return _matching_workspace(workspaces, record.get("workspace_id"), path=record.get("worktree_path"))
+
+
 def _clean_up(store, ref: str, record: dict) -> None:
     """Close the planner's workspace, and remove a clean temporary worktree and its branch."""
-    workspace = record.get("workspace_id")
-    if workspace:
+    workspace = None
+    if record.get("workspace_id"):
+        workspaces = herdr("workspace", "list").get("workspaces") or []
+        workspace = _planner_workspace(record, ref, workspaces)
+    if workspace is not None:
         # Herdr loses the planner's cost token with the workspace.
-        costs.capture(store, ref, workspace=workspace)
+        costs.capture(store, ref, workspace=workspace["workspace_id"])
     if record.get("repoless"):
-        if workspace:
-            herdr("workspace", "close", workspace, tolerated=("workspace_not_found",))
+        if workspace is not None:
+            herdr("workspace", "close", workspace["workspace_id"], tolerated=("workspace_not_found",))
         try:
             Path(record["worktree_path"]).rmdir()
         except OSError:
@@ -375,8 +386,8 @@ def _clean_up(store, ref: str, record: dict) -> None:
                 "herdboard",
             )
             return
-        if workspace:
-            herdr("worktree", "remove", "--workspace", workspace, tolerated=("workspace_not_found",))
+        if workspace is not None:
+            herdr("worktree", "remove", "--workspace", workspace["workspace_id"], tolerated=("workspace_not_found",))
         if worktree.exists():
             removed = subprocess.run(
                 ["git", "-C", checkout, "worktree", "remove", str(worktree)], capture_output=True, text=True
@@ -413,8 +424,11 @@ def wait(store, ref: str, pane: str) -> int:
             if isinstance(still, dict):
                 # A later planner started after this one ended, in the same worktree or folder.
                 if record.get("repoless") and record.get("workspace_id") not in (None, still.get("workspace_id")):
-                    costs.capture(store, ref, workspace=record["workspace_id"])
-                    herdr("workspace", "close", record["workspace_id"], tolerated=("workspace_not_found",))
+                    workspaces = herdr("workspace", "list").get("workspaces") or []
+                    workspace = _planner_workspace(record, ref, workspaces)
+                    if workspace is not None:
+                        costs.capture(store, ref, workspace=workspace["workspace_id"])
+                        herdr("workspace", "close", workspace["workspace_id"], tolerated=("workspace_not_found",))
                 activity.append(store, ref, f"A later planner uses {record['worktree_path']}; it stays.", "herdboard")
                 return code
             _clean_up(store, ref, record)

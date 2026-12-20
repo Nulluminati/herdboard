@@ -1469,6 +1469,26 @@ class PlanAutomationTests(LocalTime):
         self.assertTrue(self.fake.find("workspace", "close"))
         self.assertTrue(before(self.fake.calls, ["cost", "capture", added.id], ["workspace", "close"]))
 
+    def test_the_worker_does_not_close_a_workspace_with_another_label(self):
+        added = self.add("inbox")
+        result = self.planner.plan(added.id)
+        self.fake.folder_workspaces[0]["label"] = "plan other"
+        self.fake.calls.clear()
+        self.automation_plan.wait(self.store, added.id, result["pane_id"])
+        self.assertFalse(self.fake.find("workspace", "close"))
+
+    def test_the_worker_does_not_remove_a_worktree_through_a_workspace_with_another_path(self):
+        added = self.add(self.board.stem)
+        result = self.planner.plan(added.id)
+        worktree = Path(result["worktree_path"])
+        other = self.root / "other"
+        other.mkdir()
+        self.fake.worktrees[0]["path"] = str(other)
+        self.fake.calls.clear()
+        self.automation_plan.wait(self.store, added.id, result["pane_id"])
+        self.assertFalse(self.fake.find("worktree", "remove"))
+        self.assertFalse(worktree.exists())
+
     def test_the_worker_keeps_a_worktree_that_a_later_planner_opened(self):
         added = self.add(self.board.stem)
         result = self.planner.plan(added.id)

@@ -460,15 +460,16 @@ def update_card_token(card: CardView, removed: bool = False) -> None:
             report_card_token(workspace_id, token, "workspace")
 
 
-def _record_workspace(record, ref, workspaces):
-    """The open workspace of a start record, or None. Herdr can give an old workspace ID to another
-    workspace, so a worktree workspace must still hold the worktree, and a repoless one its card label."""
-    if record.get("mode") == REPOLESS:
+def _matching_workspace(workspaces, workspace_id, *, label=None, path=None):
+    """The open workspace that a stored workspace ID still names, or None.
+
+    Herdr can give an old workspace ID to another workspace. A folder workspace must keep its
+    `label`; a worktree workspace must still hold the worktree at `path`."""
+    if label is not None:
         return next(
-            (w for w in workspaces if w.get("workspace_id") == record.get("workspace_id") and w.get("label") == ref),
+            (w for w in workspaces if w.get("workspace_id") == workspace_id and w.get("label") == label),
             None,
         )
-    path = record.get("worktree_path")
     if not isinstance(path, str) or not path:
         return None
     for workspace in workspaces:
@@ -476,6 +477,14 @@ def _record_workspace(record, ref, workspaces):
         if isinstance(checkout, str) and Path(checkout).resolve() == Path(path).resolve():
             return workspace
     return None
+
+
+def _record_workspace(record, ref, workspaces):
+    """The open workspace of a start record, or None. Herdr can give an old workspace ID to another
+    workspace, so a worktree workspace must still hold the worktree, and a repoless one its card label."""
+    if record.get("mode") in (REPOLESS, NEW_REPO):
+        return _matching_workspace(workspaces, record.get("workspace_id"), label=ref)
+    return _matching_workspace(workspaces, record.get("workspace_id"), path=record.get("worktree_path"))
 
 
 def _record_targets(record, ref, workspaces, agents):
@@ -546,12 +555,16 @@ def go_to_workspace(ref):
     record = found[1] if found else {}
     if record.get("mode") in (REPOLESS, NEW_REPO):
         path = record.get("worktree_path")
-        workspace = record.get("workspace_id")
-        if not path or not workspace or not Path(path).exists():
+        if not path or not record.get("workspace_id") or not Path(path).exists():
             raise StartError(f"{ref} has no work folder; start the card first", "not_started")
-        if herdr("workspace", "focus", workspace, tolerated=("workspace_not_found",)) is None:
+        workspaces = herdr("workspace", "list").get("workspaces") or []
+        workspace = _record_workspace(record, ref, workspaces)
+        if workspace is None:
             raise StartError(f"Herdr has no open workspace for {ref}; start the card to open it", "workspace_closed")
-        return {"ref": ref, "workspace_id": workspace}
+        workspace_id = workspace["workspace_id"]
+        if herdr("workspace", "focus", workspace_id, tolerated=("workspace_not_found",)) is None:
+            raise StartError(f"Herdr has no open workspace for {ref}; start the card to open it", "workspace_closed")
+        return {"ref": ref, "workspace_id": workspace_id}
     path = record.get("worktree_path")
     if not path or not record.get("checkout") or not Path(path).exists():
         raise StartError(f"{ref} has no worktree; start the card first", "not_started")
@@ -560,8 +573,13 @@ def go_to_workspace(ref):
     workspace = entry.get("open_workspace_id") if entry else None
     if not workspace:
         raise StartError(f"Herdr has no open workspace for {ref}; start the card to open it", "workspace_closed")
-    herdr("workspace", "focus", workspace)
-    return {"ref": ref, "workspace_id": workspace}
+    workspaces = herdr("workspace", "list").get("workspaces") or []
+    workspace = _matching_workspace(workspaces, workspace, path=path)
+    if workspace is None:
+        raise StartError(f"Herdr has no open workspace for {ref}; start the card to open it", "workspace_closed")
+    workspace_id = workspace["workspace_id"]
+    herdr("workspace", "focus", workspace_id)
+    return {"ref": ref, "workspace_id": workspace_id}
 
 
 def safe_key(key):
@@ -1468,18 +1486,22 @@ class Starter:
         """Open the card folder as a Herdr workspace, reusing the open one that the record names."""
         stored = record.get("workspace_id")
         if stored and folder.exists():
-            info = herdr("workspace", "get", stored, tolerated=("workspace_not_found",))
-            if info is not None:
-                root = (info.get("root_pane") or {}).get("pane_id")
-                if not root:
-                    panes = herdr("pane", "list", "--workspace", stored).get("panes", [])
-                    root = record.get("pane_id")
-                    if not any(p["pane_id"] == root for p in panes):
-                        root = panes[0]["pane_id"] if panes else None
-                if root:
-                    if focus:
-                        herdr("workspace", "focus", stored)
-                    return {"workspace_id": stored, "pane_id": root, "worktree_path": str(folder)}
+            workspaces = herdr("workspace", "list").get("workspaces") or []
+            workspace = _record_workspace(record, ref, workspaces)
+            if workspace is not None:
+                workspace_id = workspace["workspace_id"]
+                info = herdr("workspace", "get", workspace_id, tolerated=("workspace_not_found",))
+                if info is not None:
+                    root = (info.get("root_pane") or {}).get("pane_id")
+                    if not root:
+                        panes = herdr("pane", "list", "--workspace", workspace_id).get("panes", [])
+                        root = record.get("pane_id")
+                        if not any(p["pane_id"] == root for p in panes):
+                            root = panes[0]["pane_id"] if panes else None
+                    if root:
+                        if focus:
+                            herdr("workspace", "focus", workspace_id)
+                        return {"workspace_id": workspace_id, "pane_id": root, "worktree_path": str(folder)}
         result = herdr(
             "workspace", "create", "--cwd", str(folder), "--label", ref, "--focus" if focus else "--no-focus"
         )
@@ -1650,12 +1672,21 @@ class Starter:
         except HerdboardError:
             pass
         if workspace:
-            # Herdr loses the planner's cost token with the workspace.
-            costs.capture(self.store, ref, workspace=workspace)
+            found = None
             try:
-                herdr("workspace", "close", workspace, tolerated=("workspace_not_found",))
+                workspaces = herdr("workspace", "list").get("workspaces") or []
+                lookup = {**record, "mode": record.get("mode") or REPOLESS, "workspace_id": workspace}
+                found = _record_workspace(lookup, ref, workspaces)
             except HerdboardError:
-                pass
+                found = None
+            if found is not None:
+                workspace_id = found["workspace_id"]
+                # Herdr loses the planner's cost token with the workspace.
+                costs.capture(self.store, ref, workspace=workspace_id)
+                try:
+                    herdr("workspace", "close", workspace_id, tolerated=("workspace_not_found",))
+                except HerdboardError:
+                    pass
         try:
             work_folder(self.config, ref).rmdir()
         except OSError:

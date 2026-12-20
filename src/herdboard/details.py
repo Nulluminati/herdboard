@@ -18,7 +18,17 @@ from .linear_cards import LINEAR_REF
 from .linear_source import state_dir
 from .model import DuplicateIdError, HerdboardError, NotFoundError
 from .paths import card_dir
-from .start import REPOLESS, _read, find_record, herdr, new_comments_label, pr_feedback
+from .start import (
+    NEW_REPO,
+    REPOLESS,
+    _matching_workspace,
+    _read,
+    _record_workspace,
+    find_record,
+    herdr,
+    new_comments_label,
+    pr_feedback,
+)
 
 CHECK_ITEM = re.compile(r"^\s*[-*+] \[(?P<mark>.)\] ")
 PR_NUMBER = re.compile(r"/pull/(\d+)")
@@ -66,9 +76,20 @@ def open_target(ref: str | None, pane: str | None) -> tuple[str, str]:
         for key, record in plans.items():
             if isinstance(record, dict) and tab and record.get("tab_id") == tab and record.get("pane_id"):
                 return key, record["pane_id"]
-        for key, record in _read(state_dir() / "starts.json").items():
-            if isinstance(record, dict) and workspace and record.get("workspace_id") == workspace:
-                return record.get("ref") or key, record.get("pane_id") or pane
+        starts = _read(state_dir() / "starts.json")
+        workspaces = None
+        for key, record in starts.items():
+            if not isinstance(record, dict) or not workspace:
+                continue
+            ref = record.get("ref") or key
+            if workspaces is None:
+                workspaces = herdr("workspace", "list").get("workspaces") or []
+            if record.get("mode") in (REPOLESS, NEW_REPO) or not record.get("worktree_path"):
+                found = _matching_workspace(workspaces, record.get("workspace_id"), label=ref)
+            else:
+                found = _record_workspace(record, ref, workspaces)
+            if found is not None and found.get("workspace_id") == workspace:
+                return ref, record.get("pane_id") or pane
         raise HerdboardError(f"No herdboard card works in the workspace of pane {pane}")
     found = find_record(ref)
     planner = plans.get(ref)

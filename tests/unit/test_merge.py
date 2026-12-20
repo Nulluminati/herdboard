@@ -350,6 +350,16 @@ class FinishTests(MergeTestCase):
         self.merger.finish(self.card.ref, force=True)
         self.assertEqual([r["workspace_id"] for _, r in restore._records()], ["w-other"])
 
+    def test_finish_keeps_restore_records_when_the_workspace_id_points_to_another_worktree(self):
+        self.started()
+        workspace = start.find_record(self.card.ref)[1]["workspace_id"]
+        other = self.root / "other-worktree"
+        other.mkdir()
+        self.fake.worktrees = [{"branch": "other", "path": str(other), "open_workspace_id": workspace}]
+        restore.remember(workspace, f"details - {self.card.ref}", "/work", "herdboard details")
+        self.merger.finish(self.card.ref, force=True)
+        self.assertEqual([r["workspace_id"] for _, r in restore._records()], [workspace])
+
     def test_finish_removes_the_mockup_drafts(self):
         self.started()
         mockup.drafts_dir(self.card.ref).mkdir(parents=True)
@@ -1388,6 +1398,18 @@ class NoRepositoryFinishTests(MergeTestCase):
         result = self.merger.finish(self.card.ref)
         self.assertTrue(result["worktree_removed"])
         self.assertFalse(self.folder.exists())
+
+    def test_finish_does_not_close_a_workspace_with_another_label(self):
+        self.fake.folder_workspaces[0]["label"] = "t999"
+        result = self.merger.finish(self.card.ref)
+        self.assertTrue(result["worktree_removed"])
+        self.assertFalse(any(c[:2] == ["workspace", "close"] for c in self.fake.calls))
+
+    def test_finish_keeps_restore_records_of_a_workspace_id_with_another_label(self):
+        restore.remember("x1", f"details - {self.card.ref}", "/work", "herdboard details")
+        self.fake.folder_workspaces[0]["label"] = "t999"
+        self.merger.finish(self.card.ref)
+        self.assertEqual([r["workspace_id"] for _, r in restore._records()], ["x1"])
 
     def test_finish_refuses_a_record_that_names_another_folder(self):
         other = self.root / "precious"

@@ -117,6 +117,16 @@ class PrReviewTestCase(unittest.TestCase):
     def pr(self, **changes):
         return pr_reviews.PullRequest.from_json(pr_json(**changes), "me")
 
+    def live_workspace(self, workspace_id="w9", path=None):
+        """Herdr lists the review's worktree workspace open under `workspace_id`."""
+        checkout = str(path or self.worktree)
+        self.fake.on(
+            "herdr",
+            "workspace",
+            "list",
+            result={"workspaces": [{"workspace_id": workspace_id, "worktree": {"checkout_path": checkout}}]},
+        )
+
     def new_workspace(self):
         """Herdr answers a new worktree workspace, and Git has no `pr/7` branch yet."""
         self.fake.on("git", "-C", str(self.checkout), "rev-parse", "--verify", "--quiet", code=1)
@@ -422,16 +432,36 @@ class WorkspaceTests(PrReviewTestCase):
     def test_a_live_workspace_is_reused(self):
         self.worktree.mkdir(parents=True)
         self.record()
-        self.fake.on("herdr", "workspace", "get", result={"workspace_id": "w9", "root_pane": {"pane_id": "w9:p1"}})
+        self.live_workspace()
         record = pr_reviews.open_workspace(self.checkout, REPO, 7, "Fix")
         self.assertEqual(record["workspace_id"], "w9")
         self.assertEqual(self.fake.made("herdr", "worktree"), [])
         self.assertEqual(self.fake.made("git", "-C", str(self.checkout), "fetch"), [])
 
+    def test_a_workspace_id_that_now_holds_another_worktree_is_not_reused(self):
+        self.worktree.mkdir(parents=True)
+        self.record()
+        self.live_workspace("w9", path=self.root / "other")
+        self.fake.on(
+            "herdr",
+            "worktree",
+            "open",
+            result={
+                "workspace": {"workspace_id": "w10"},
+                "root_pane": {"pane_id": "w10:p1"},
+                "worktree": {"path": str(self.worktree)},
+            },
+        )
+        record = pr_reviews.open_workspace(self.checkout, REPO, 7, "Fix")
+        opened = self.fake.made("herdr", "worktree", "open")[0]
+        self.assertEqual(opened[opened.index("--path") + 1], str(self.worktree))
+        self.assertEqual(record["workspace_id"], "w10")
+        self.assertEqual(pr_reviews.records()[KEY]["workspace_id"], "w10")
+
     def test_a_closed_workspace_of_a_kept_worktree_opens_again(self):
         self.worktree.mkdir(parents=True)
         self.record()
-        self.fake.on("herdr", "workspace", "get", error="workspace_not_found")
+        self.fake.on("herdr", "workspace", "list", result={"workspaces": []})
         self.fake.on(
             "herdr",
             "worktree",
@@ -701,7 +731,7 @@ class RequestTests(PrReviewTestCase):
         self.worktree.mkdir(parents=True)
         self.record(status="reviewed", reviewed_sha="b" * 40)
         self.fake.on("gh", "pr", "view", out=pr_json())
-        self.fake.on("herdr", "workspace", "get", result={"workspace_id": "w9", "root_pane": {"pane_id": "w9:p1"}})
+        self.live_workspace()
         self.fake.on("git", "-C", str(self.worktree), "rev-parse", "HEAD", out="b" * 40 + "\n")
         with self.assertRaises(pr_reviews.PrReviewError) as raised:
             pr_reviews.request(self.checkout, REPO, 7, "claude", "sonnet", None)
@@ -714,7 +744,7 @@ class RequestTests(PrReviewTestCase):
         self.worktree.mkdir(parents=True)
         self.record(status="reviewed")
         self.fake.on("gh", "pr", "view", out=pr_json())
-        self.fake.on("herdr", "workspace", "get", result={"workspace_id": "w9", "root_pane": {"pane_id": "w9:p1"}})
+        self.live_workspace()
         self.fake.on("git", "-C", str(self.worktree), "rev-parse", "HEAD", out=HEAD + "\n")
         self.fake.on("hunk", "session", "list", out={"sessions": [session("s-new", self.worktree)]})
         self.fake.on("herdr", "agent", "get", error="agent_not_found")
@@ -725,7 +755,7 @@ class RequestTests(PrReviewTestCase):
         self.record(status="failed", hunk_pane=None, hunk_session=None)
         pr_reviews._save_notes(KEY, [{"filePath": "a.py", "newLine": 3, "summary": "Bug"}])
         self.fake.on("gh", "pr", "view", out=pr_json())
-        self.fake.on("herdr", "workspace", "get", result={"workspace_id": "w9", "root_pane": {"pane_id": "w9:p1"}})
+        self.live_workspace()
         self.fake.on("git", "-C", str(self.worktree), "rev-parse", "HEAD", out=HEAD + "\n")
         self.fake.on("herdr", "pane", "split", result={"pane": {"pane_id": "w9:p2"}})
         self.new_session()
@@ -740,7 +770,7 @@ class RequestTests(PrReviewTestCase):
         self.record(status="failed", hunk_pane=None, hunk_session=None)
         pr_reviews._save_notes(KEY, [{"filePath": "a.py", "newLine": 3, "summary": "Bug"}])
         self.fake.on("gh", "pr", "view", out=pr_json())
-        self.fake.on("herdr", "workspace", "get", result={"workspace_id": "w9", "root_pane": {"pane_id": "w9:p1"}})
+        self.live_workspace()
         self.fake.on("git", "-C", str(self.worktree), "rev-parse", "HEAD", out=HEAD + "\n")
         self.fake.on("herdr", "pane", "split", result={"pane": {"pane_id": "w9:p2"}})
         self.new_session()
@@ -1094,6 +1124,7 @@ class RefreshFailureTests(PrReviewTestCase):
 class FinishTests(PrReviewTestCase):
     def setUp(self):
         super().setUp()
+        self.live_workspace()
         self.fake.on("hunk", "session", "list", out={"sessions": [session("s-new", self.worktree)]})
 
     def test_unsent_notes_are_refused_without_force(self):
@@ -1269,15 +1300,31 @@ class FinishTests(PrReviewTestCase):
 class GoTests(PrReviewTestCase):
     def test_go_focuses_the_workspace(self):
         self.record()
+        self.live_workspace()
         self.assertEqual(pr_reviews.go(KEY)["workspace_id"], "w9")
         self.assertEqual(self.fake.made("herdr", "workspace", "focus")[0][3], "w9")
 
     def test_a_closed_workspace(self):
         self.record()
+        self.live_workspace()
         self.fake.on("herdr", "workspace", "focus", error="workspace_not_found")
         with self.assertRaises(pr_reviews.PrReviewError) as raised:
             pr_reviews.go(KEY)
         self.assertEqual(raised.exception.code, "workspace_closed")
+
+    def test_a_stale_workspace_id_for_another_worktree_is_not_focused(self):
+        self.record()
+        self.live_workspace("w9", path=self.root / "other")
+        with self.assertRaises(pr_reviews.PrReviewError) as raised:
+            pr_reviews.go(KEY)
+        self.assertEqual(raised.exception.code, "workspace_closed")
+        self.assertEqual(self.fake.made("herdr", "workspace", "focus"), [])
+
+    def test_a_renamed_workspace_that_holds_the_review_worktree_is_focused(self):
+        self.record()
+        self.live_workspace("w10")
+        self.assertEqual(pr_reviews.go(KEY)["workspace_id"], "w10")
+        self.assertEqual(self.fake.made("herdr", "workspace", "focus")[0][3], "w10")
 
 
 if __name__ == "__main__":

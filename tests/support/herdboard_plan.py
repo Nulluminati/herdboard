@@ -23,6 +23,8 @@ class PlanHerdr:
         # Worktree workspaces that Herdr has open, as `start` records them.
         self.worktrees = []
         self.branches = {}
+        self.folder_workspaces = []
+        self.closed = set()
         # Pane labels by pane ID, from `pane rename`; such panes are in the plan tab.
         self.labels = {}
 
@@ -38,7 +40,21 @@ class PlanHerdr:
         if operation == "tab create":
             return self.reply(argv, {"tab": {"tab_id": "w1:t4"}, "root_pane": {"pane_id": "w1:p7"}})
         if operation == "workspace list":
-            return self.reply(argv, {"workspaces": []})
+            spaces = [
+                {
+                    "workspace_id": w["open_workspace_id"],
+                    "worktree": {"checkout_path": w["path"]},
+                    **({"label": w["label"]} if w.get("label") is not None else {}),
+                }
+                for w in self.worktrees
+                if isinstance(w.get("open_workspace_id"), str) and w["open_workspace_id"] not in self.closed
+            ]
+            spaces += [
+                {"workspace_id": w["workspace_id"], "label": w["label"]}
+                for w in self.folder_workspaces
+                if w["workspace_id"] not in self.closed and w.get("label") is not None
+            ]
+            return self.reply(argv, {"workspaces": spaces})
         if operation == "worktree list":
             return self.reply(argv, {"worktrees": self.worktrees})
         if operation in ("worktree create", "worktree open"):
@@ -64,8 +80,9 @@ class PlanHerdr:
                 "root_pane": {"pane_id": workspace + ":p1"},
                 "worktree": {"path": str(path)},
             }
+            label = args[args.index("--label") + 1] if "--label" in args else None
             self.worktrees = [w for w in self.worktrees if w["path"] != str(path)]
-            self.worktrees.append({"branch": branch, "path": str(path), "open_workspace_id": workspace})
+            self.worktrees.append({"branch": branch, "path": str(path), "open_workspace_id": workspace, "label": label})
             return self.reply(argv, result)
         if operation == "workspace get":
             return self.reply(argv, {"workspace": {"workspace_id": args[2]}, "root_pane": {"pane_id": args[2] + ":p1"}})
@@ -99,8 +116,15 @@ class PlanHerdr:
                 return self.reply(argv, error="pane_not_found")
             return self.reply(argv, {"pane": {"pane_id": args[2], "tab_id": "w1:t4", "workspace_id": "w1"}})
         if operation == "workspace create":
-            return self.reply(argv, {"workspace": {"workspace_id": "x1"}, "root_pane": {"pane_id": "x1:p1"}})
+            label = args[args.index("--label") + 1] if "--label" in args else None
+            cwd = args[args.index("--cwd") + 1] if "--cwd" in args else None
+            workspace = f"x{len(self.folder_workspaces) + 1}"
+            self.folder_workspaces.append({"workspace_id": workspace, "label": label, "cwd": cwd})
+            return self.reply(
+                argv, {"workspace": {"workspace_id": workspace}, "root_pane": {"pane_id": workspace + ":p1"}}
+            )
         if operation == "workspace close":
+            self.closed.add(args[2])
             return self.reply(argv, {"type": "ok"})
         if operation == "agent start" and self.on_start:
             self.on_start()

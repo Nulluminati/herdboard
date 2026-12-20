@@ -35,6 +35,7 @@ from .start import (
     _is_bare,
     _lock,
     _read,
+    _record_workspace,
     _write,
     agent_live,
     card_changed,
@@ -772,7 +773,11 @@ class Merger:
 
     def finish(self, ref, force=False):
         card, ref, key, record = self._started(ref)
-        workspace = record.get("workspace_id")
+        workspace = None
+        if record.get("workspace_id"):
+            workspaces = herdr("workspace", "list").get("workspaces") or []
+            found = _record_workspace(record, ref, workspaces)
+            workspace = found["workspace_id"] if found else None
         with _lock(".start-" + safe_key(key) + ".lock"):
             result = self._finish(card, ref, key, record, force=force)
         if workspace:
@@ -805,7 +810,11 @@ class Merger:
         costs.capture(self.store, ref, start_record=record)
         close_review_pane(ref)
         if present:
-            self._remove_worktree(record, worktree)
+            workspace = None
+            if record.get("workspace_id"):
+                workspaces = herdr("workspace", "list").get("workspaces") or []
+                workspace = _record_workspace(record, ref, workspaces)
+            self._remove_worktree(record, worktree, workspace["workspace_id"] if workspace else None)
         _git(checkout, "worktree", "prune")
         deleted = False
         if exists and merged and pr_url:
@@ -845,11 +854,18 @@ class Merger:
                 "Check the folder, then remove the record by hand.",
                 "io",
             )
-        # Herdr loses the cost tokens with the card's workspace.
-        costs.capture(self.store, ref, start_record=record)
-        close_review_pane(ref)
+        workspace_id = None
         if record.get("workspace_id"):
-            herdr("workspace", "close", record["workspace_id"], tolerated=("workspace_not_found",))
+            workspaces = herdr("workspace", "list").get("workspaces") or []
+            workspace = _record_workspace(record, ref, workspaces)
+            if workspace is not None:
+                workspace_id = workspace["workspace_id"]
+        # Herdr loses the cost tokens with the card's workspace.
+        if workspace_id is not None:
+            costs.capture(self.store, ref, workspace=workspace_id)
+        close_review_pane(ref)
+        if workspace_id is not None:
+            herdr("workspace", "close", workspace_id, tolerated=("workspace_not_found",))
         if folder is not None and (folder.exists() or folder.is_symlink()):
             try:
                 if folder.is_symlink():
@@ -877,15 +893,16 @@ class Merger:
             sessions = f"{count} session{'' if count == 1 else 's'}"
             activity.append(self.store, ref, f"Total cost: {costs.label(amount)} ({sessions}).", "herdboard")
 
-    def _remove_worktree(self, record, worktree):
-        try:
-            herdr("worktree", "remove", "--workspace", record["workspace_id"], tolerated=("workspace_not_found",))
-        except StartError as error:
-            if error.code == "dirty_worktree_requires_force":
-                raise MergeError(
-                    f"{worktree} has uncommitted changes. Commit or remove them first.", "worktree_dirty"
-                ) from error
-            raise
+    def _remove_worktree(self, record, worktree, workspace_id=None):
+        if workspace_id:
+            try:
+                herdr("worktree", "remove", "--workspace", workspace_id, tolerated=("workspace_not_found",))
+            except StartError as error:
+                if error.code == "dirty_worktree_requires_force":
+                    raise MergeError(
+                        f"{worktree} has uncommitted changes. Commit or remove them first.", "worktree_dirty"
+                    ) from error
+                raise
         if worktree.exists():
             # Herdr no longer has the workspace open: remove the worktree with Git.
             removed = _git(record["checkout"], "worktree", "remove", str(worktree))

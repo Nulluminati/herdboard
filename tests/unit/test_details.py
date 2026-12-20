@@ -323,6 +323,7 @@ class PaneHerdr:
         self.labels = labels or {}
         self.focused = focused
         self.fail = None
+        self.workspaces = []
 
     def __call__(self, argv, timeout=120, stdin=None):
         args = argv[1:]
@@ -331,7 +332,9 @@ class PaneHerdr:
         if self.fail == operation:
             return subprocess.CompletedProcess(argv, 1, "", json.dumps({"error": {"code": "broken", "message": "no"}}))
         result = {}
-        if operation == "pane get":
+        if operation == "workspace list":
+            result = {"workspaces": self.workspaces}
+        elif operation == "pane get":
             result = {"pane": {"pane_id": args[2], "tab_id": "w1:t1", "workspace_id": "w1", "cwd": "/work"}}
         elif operation == "pane list":
             result = {
@@ -442,13 +445,33 @@ class OpenTargetTests(StoreCase, unittest.TestCase):
         path.write_text(json.dumps(records))
 
     def test_finds_the_started_card_of_the_workspace(self):
+        self.fake.workspaces = [
+            {"workspace_id": "w9", "label": "t555"},
+            {"workspace_id": "w1", "label": "ENG-1"},
+        ]
         self.write_records(
             {
-                "t555": {"ref": "t555", "workspace_id": "w9", "pane_id": "w9:p1"},
-                "issue-id": {"ref": "ENG-1", "workspace_id": "w1", "pane_id": "w1:p1"},
+                "t555": {"ref": "t555", "mode": "repoless", "workspace_id": "w9", "pane_id": "w9:p1"},
+                "issue-id": {"ref": "ENG-1", "mode": "repoless", "workspace_id": "w1", "pane_id": "w1:p1"},
             }
         )
         self.assertEqual(details.open_target(None, "w1:p3"), ("ENG-1", "w1:p1"))
+
+    def test_a_stale_workspace_id_with_another_card_label_is_not_matched(self):
+        self.fake.workspaces = [{"workspace_id": "w1", "label": "t999"}]
+        self.write_records({"t123": {"ref": "t123", "mode": "repoless", "workspace_id": "w1", "pane_id": "w1:p1"}})
+        with self.assertRaisesRegex(details.HerdboardError, "No herdboard card"):
+            details.open_target(None, "w1:p3")
+
+    def test_a_worktree_workspace_must_still_hold_the_card_worktree(self):
+        self.fake.workspaces = [{"workspace_id": "w1", "worktree": {"checkout_path": "/work/other"}}]
+        self.write_records(
+            {"t123": {"ref": "t123", "workspace_id": "w1", "pane_id": "w1:p1", "worktree_path": "/work/t123"}}
+        )
+        with self.assertRaisesRegex(details.HerdboardError, "No herdboard card"):
+            details.open_target(None, "w1:p3")
+        self.fake.workspaces = [{"workspace_id": "w1", "worktree": {"checkout_path": "/work/t123"}}]
+        self.assertEqual(details.open_target(None, "w1:p3"), ("t123", "w1:p1"))
 
     def test_a_planner_tab_wins_over_the_workspace_record(self):
         self.write_records({"t123": {"ref": "t123", "workspace_id": "w1", "pane_id": "w1:p1"}})
@@ -456,7 +479,8 @@ class OpenTargetTests(StoreCase, unittest.TestCase):
         self.assertEqual(details.open_target(None, "w1:p3"), ("t123", "w1:p7"))
 
     def test_a_workspace_without_a_card_is_an_error(self):
-        self.write_records({"t555": {"ref": "t555", "workspace_id": "w9", "pane_id": "w9:p1"}})
+        self.fake.workspaces = [{"workspace_id": "w9", "label": "t555"}]
+        self.write_records({"t555": {"ref": "t555", "mode": "repoless", "workspace_id": "w9", "pane_id": "w9:p1"}})
         with self.assertRaisesRegex(details.HerdboardError, "No herdboard card"):
             details.open_target(None, "w1:p3")
 
