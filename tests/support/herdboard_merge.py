@@ -82,6 +82,14 @@ class MergeTestCase(ReviewTestCase):
         path = start.state_dir() / "starts.json"
         return json.loads(path.read_text()) if path.exists() else {}
 
+    def set_board_repo(self, repo):
+        board = self.board / "board.toml"
+        old = self.store.board_meta(self.board).repo
+        board.write_text(
+            board.read_text(encoding="utf-8").replace(f'repo = "{old}"', f'repo = "{repo}"', 1),
+            encoding="utf-8",
+        )
+
     def log(self):
         return [e["message"] for e in activity.read(self.config, self.card.ref)]
 

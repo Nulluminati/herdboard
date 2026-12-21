@@ -435,11 +435,12 @@ def _card_place(store, ref: str) -> tuple[str | None, str | None]:
     if LINEAR_REF.match(ref):
         # A Linear issue's board is the board of its started work's repository.
         found = find_record(ref.upper())
-        repository = found[1].get("repository") if found else None
-        for path in store.board_paths() if repository else ():
-            if store.board_meta(path).repo == repository:
-                return store.board_name(path), found[1].get("title")
-        return None, found[1].get("title") if found else None
+        if found is None:
+            return None, None
+        path = store.board_for_repository(found[1].get("repository"))
+        if path is not None:
+            return store.board_name(path), found[1].get("title")
+        return None, found[1].get("title")
     card = store.show(ref, archived=True)
     return card.board, card.title
 

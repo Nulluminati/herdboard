@@ -327,7 +327,7 @@ def _prompt_setting(store, ref, record) -> str:
         return "private"
     try:
         if LINEAR_REF.match(ref):
-            path = next((p for p in store.board_paths() if store.board_meta(p).repo == record.get("repository")), None)
+            path = store.board_for_repository(record.get("repository"))
         else:
             path = store.show(ref).path
         meta = store.board_meta(path) if path is not None else None
@@ -657,13 +657,7 @@ class Merger:
 
     def mode(self, card, record):
         """The merge mode: the board's `merge:` frontmatter, else `merge` in the config."""
-        path = (
-            card.path
-            if card is not None
-            else next(
-                (p for p in self.store.board_paths() if self.store.board_meta(p).repo == record.get("repository")), None
-            )
-        )
+        path = card.path if card is not None else self.store.board_for_repository(record.get("repository"))
         meta = self.store.board_meta(path) if path is not None else None
         return (meta.merge if meta else None) or self.config.merge
 

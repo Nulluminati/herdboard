@@ -770,7 +770,9 @@ def _remember(directory, expected=None):
     main checkout is refused: neither is a place where a card can start.
     """
     identity = repo_identity(Path(directory))
-    if identity is None or (expected is not None and identity.identity != expected):
+    if identity is None or (
+        expected is not None and _canonical_identity(identity.identity) != _canonical_identity(expected)
+    ):
         raise StartError(f"{directory}: checkout does not match repository {expected}", "checkout_unknown")
     main = _main_checkout(directory)
     if main is None:
@@ -1099,7 +1101,7 @@ class Starter:
                     _remember(path)
                     return identity.identity
                 raise StartError(f"{path}: not a checkout", "checkout_unknown")
-            if any(self.store.board_meta(p).repo == value for p in self.store.board_paths()):
+            if self.store.board_for_repository(value) is not None:
                 return value
         matches = []
         if card.source == "linear":
@@ -1152,12 +1154,16 @@ class Starter:
         stored = (record or {}).get("checkout")
         if stored:
             candidates.append(Path(stored))
-        entries = _entries(_read(state_dir() / "checkouts.json").get(identity))
+        wanted = _canonical_identity(identity)
+        entries = []
+        for key, value in _read(state_dir() / "checkouts.json").items():
+            if isinstance(key, str) and _canonical_identity(key) == wanted:
+                entries.extend(_entries(value))
         candidates.extend(Path(e["path"]) for e in sorted(entries, key=lambda e: e["last_seen"], reverse=True))
         bare = None
         for path in candidates:
             found = repo_identity(path) if path.exists() else None
-            if found is None or found.identity != identity:
+            if found is None or _canonical_identity(found.identity) != wanted:
                 continue
             if _is_bare(path):
                 bare = bare or path
@@ -1735,7 +1741,10 @@ class Starter:
 
             if identity is None:
                 identity = self._repository(card, repo, issue)
-            if record.get("repository") not in (None, identity):
+            repository = record.get("repository")
+            if repository is not None and (
+                not isinstance(repository, str) or _canonical_identity(repository) != _canonical_identity(identity)
+            ):
                 record = {"steps_done": [], "ref": card.ref}
             record["repository"] = identity
             save("repository")

@@ -423,6 +423,42 @@ class StartTests(unittest.TestCase):
         with self.assertRaises(start.StartError):
             self.starter.start(self.card.ref, checkout=self.root, no_agent=True)
 
+    def set_github_origin_and_board_repo(self):
+        old = self.store.board_meta(self.board).repo
+        subprocess.run(
+            ["git", "-C", str(self.repo), "remote", "add", "origin", "git@github.com:Acme/API.git"],
+            check=True,
+            capture_output=True,
+        )
+        board = self.board / "board.toml"
+        board.write_text(
+            board.read_text(encoding="utf-8").replace(f'repo = "{old}"', 'repo = "github.com/Acme/API"', 1),
+            encoding="utf-8",
+        )
+
+    def test_a_mixed_case_board_repository_finds_the_registered_checkout(self):
+        self.set_github_origin_and_board_repo()
+        start.register_checkout(self.repo)
+        self.starter.start(self.card.ref, no_agent=True)
+        records = json.loads((start.state_dir() / "starts.json").read_text())
+        self.assertEqual(Path(records[self.card.ref]["checkout"]).resolve(), self.repo.resolve())
+
+    def test_a_mixed_case_board_repository_accepts_an_explicit_checkout(self):
+        self.set_github_origin_and_board_repo()
+        self.starter.start(self.card.ref, checkout=self.repo, no_agent=True)
+        records = json.loads((start.state_dir() / "starts.json").read_text())
+        self.assertEqual(Path(records[self.card.ref]["checkout"]).resolve(), self.repo.resolve())
+
+    def test_repository_option_matches_a_mixed_case_github_board(self):
+        old = self.store.board_meta(self.board).repo
+        board = self.board / "board.toml"
+        board.write_text(
+            board.read_text(encoding="utf-8").replace(f'repo = "{old}"', 'repo = "github.com/Acme/API"', 1),
+            encoding="utf-8",
+        )
+        card = self.store.add(self.store.ensure_inbox(), "Global task")
+        self.assertEqual(self.starter._repository(card, "github.com/acme/api"), "github.com/acme/api")
+
     def test_most_recent_existing_checkout_wins(self):
         other = self.root / "other"
         other.mkdir()

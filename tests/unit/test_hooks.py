@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from herdboard import activity, automations, hooks, start
 from herdboard.config import Config
+from herdboard.identity import RepoIdentity
 from herdboard.model import HerdboardError, NotFoundError
 from herdboard.store import Store
 
@@ -297,6 +298,19 @@ class FireTests(HookTestCase):
         _, event = self.started[0]
         self.assertEqual((event["card"], event["title"]), ("ENG-7", "Fix the login"))
         self.assertNotIn("board", event)
+
+    def test_a_linear_event_matches_a_mixed_case_github_board(self):
+        board = self.store.init_board(RepoIdentity("github.com/acme/api", "github.com", ("acme", "api")))
+        path = board / "board.toml"
+        path.write_text(
+            path.read_text(encoding="utf-8").replace('repo = "github.com/acme/api"', 'repo = "github.com/Acme/API"', 1),
+            encoding="utf-8",
+        )
+        self.write_record("ENG-7", ref="ENG-7", title="Fix the login", repository="github.com/acme/api")
+        added = self.add(board=board.name)
+        self.assertEqual(hooks.fire(self.store, "card.merged", "ENG-7"), [added.id])
+        _, event = self.started[0]
+        self.assertEqual((event["board"], event["title"]), (board.name, "Fix the login"))
 
     def test_place_reads_the_board_and_title_and_never_raises(self):
         card = self.card()

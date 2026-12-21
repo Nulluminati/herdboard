@@ -64,6 +64,16 @@ class BoardsTest(StoreTestCase):
             self.store.init_board(IDENTITY)
         self.assertEqual(self.store.init_board(IDENTITY, exist_ok=True), path)
 
+    def test_board_for_repository_ignores_github_case(self):
+        board = self.put("acme-api", repo="github.com/Acme/API")
+        self.assertEqual(self.store.board_for_repository("github.com/acme/api"), board)
+        self.assertEqual(self.store.board_for_repository("github.com/Acme/API"), board)
+        self.assertIsNone(self.store.board_for_repository("github.com/acme/web"))
+        self.assertIsNone(self.store.board_for_repository(None))
+        other = self.put("other", repo="git.example.com/Acme/API")
+        self.assertEqual(self.store.board_for_repository("git.example.com/Acme/API"), other)
+        self.assertIsNone(self.store.board_for_repository("git.example.com/acme/api"))
+
     def test_init_board_without_done_column(self):
         self.config.columns = ["Backlog", "Doing"]
         path = self.store.init_board(IDENTITY)

@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, NoReturn
 from . import card_file
 from .card_file import BoardFile, CardFile, ColumnFile
 from .config import MERGE_MODES, PR_FEEDBACK_PROMPTS, Config
-from .identity import RepoIdentity, find_board, new_board_path, same_repo
+from .identity import RepoIdentity, _canonical_identity, find_board, new_board_path, same_repo
 from .linear_links import ProjectLink, parse_links
 from .linear_pins import IssuePin, parse_pins
 from .migrate_convert import Item
@@ -603,6 +603,18 @@ class Store:
     def board_for_repo(self, identity: RepoIdentity) -> Path | None:
         self.check_layout()
         return find_board(self.boards_dir, identity)
+
+    def board_for_repository(self, repository: str | None) -> Path | None:
+        """The board whose `repo:` names `repository`, ignoring GitHub letter case, or None."""
+        if not isinstance(repository, str) or not repository:
+            return None
+        self.check_layout()
+        wanted = _canonical_identity(repository)
+        for path in self.board_paths():
+            repo = self.board_meta(path).repo
+            if repo is not None and _canonical_identity(repo) == wanted:
+                return path
+        return None
 
     # Reading
 

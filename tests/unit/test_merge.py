@@ -1126,6 +1126,12 @@ class PullRequestFeedbackTests(OpenPullRequestTestCase):
         self.assertEqual(merge._prompt_setting(self.store, "ENG-1", {"repository": repository}), "off")
         self.assertEqual(merge._prompt_setting(self.store, "ENG-1", {"repository": "other"}), "private")
 
+    def test_a_linear_card_finds_a_mixed_case_github_board_setting(self):
+        self.set_board_repo("github.com/Acme/API")
+        self.set_board_setting('pr_feedback_prompt = "off"')
+        self.assertEqual(merge._prompt_setting(self.store, "ENG-1", {"repository": "github.com/acme/api"}), "off")
+        self.assertEqual(merge._prompt_setting(self.store, "ENG-1", {"repository": "github.com/acme/web"}), "private")
+
     def test_off_does_not_ask_herdr_about_the_agent(self):
         self.config.pr_feedback_prompt = "off"
         self.gh.comments = [("ana", "2026-12-01T10:05:00Z")]
@@ -1208,6 +1214,12 @@ class MergeModeTests(MergeTestCase):
         repository = self.store.board_meta(self.board).repo
         self.assertEqual(self.merger.mode(None, {"repository": repository}), "pr")
         self.assertEqual(self.merger.mode(None, {"repository": "other"}), "local")
+
+    def test_a_linear_card_matches_a_mixed_case_github_board(self):
+        self.set_board_repo("github.com/Acme/API")
+        self.set_board_merge("pr")
+        self.assertEqual(self.merger.mode(None, {"repository": "github.com/acme/api"}), "pr")
+        self.assertEqual(self.merger.mode(None, {"repository": "github.com/acme/web"}), "local")
 
     def test_a_bad_board_mode_is_a_board_error(self):
         self.set_board_merge("squash")
