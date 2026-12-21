@@ -299,6 +299,42 @@ class RequestTests(PrWriteTestCase):
         self.assertEqual(self.records()[self.card.ref]["pr_write"]["rewrite_url"], self.gh.url)
         self.assertNotIn(self.branch, self.remote_branches().split())
 
+    def test_a_writer_agent_that_cannot_start_closes_its_pane_and_removes_the_request(self):
+        self.fake.agent = False
+        real = pr_write.herdr
+
+        def refused(*args, **kwargs):
+            if args[:2] == ("agent", "start"):
+                raise start.StartError("Herdr refused the agent", "herdr_error")
+            return real(*args, **kwargs)
+
+        requests = start.state_dir() / "prs"
+        with patch.object(pr_write, "herdr", refused):
+            with self.assertRaises(start.StartError) as raised:
+                self.merger.merge(self.card.ref, mode="pr")
+        self.assertEqual(raised.exception.code, "herdr_error")
+        self.assertEqual(self.calls("pane", "close"), [["pane", "close", "w9:p2"]])
+        self.assertEqual(list(requests.iterdir()), [])
+        self.assertNotIn("pr_write", self.records()[self.card.ref])
+
+    def test_a_split_that_fails_removes_the_request(self):
+        self.fake.agent = False
+        real = pr_write.herdr
+
+        def refused(*args, **kwargs):
+            if args[:2] == ("pane", "split"):
+                raise start.StartError("Herdr refused the split", "herdr_error")
+            return real(*args, **kwargs)
+
+        requests = start.state_dir() / "prs"
+        with patch.object(pr_write, "herdr", refused):
+            with self.assertRaises(start.StartError) as raised:
+                self.merger.merge(self.card.ref, mode="pr")
+        self.assertEqual(raised.exception.code, "herdr_error")
+        self.assertEqual(self.calls("pane", "close"), [])
+        self.assertEqual(list(requests.iterdir()), [])
+        self.assertNotIn("pr_write", self.records()[self.card.ref])
+
     def test_a_worker_that_cannot_start_closes_the_writer(self):
         self.fake.agent = False
 

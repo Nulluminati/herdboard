@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -164,30 +165,42 @@ def request(merger, card, ref, key, record, worktree: Path, base: str, rewrite_u
     if agent_live(record):
         pane, own, writer = record["pane_id"], False, "the card's agent"
     else:
-        pane = herdr("pane", "split", record["pane_id"], "--direction", "right", "--cwd", str(worktree), "--no-focus")[
-            "pane"
-        ]["pane_id"]
-        model = config.start_model if kind == config.start_agent else None
-        thinking = config.start_thinking if config.start_thinking in thinking_levels(kind) else None
-        flags = (
-            pi_extensions.check(pi_extensions.REVIEWER_FLAGS, "reviewer", merger.store, ref) if kind == "pi" else None
-        )
-        # A startup prompt waits for the user, and a busy writer never looks ready: the worker watches it.
-        herdr(
-            "agent",
-            "start",
-            f"hb-{ref.lower()}-pr",
-            "--kind",
-            kind,
-            "--pane",
-            pane,
-            "--",
-            *reviewer_arguments(
-                kind, prompt_text(folder, ref, command), folder, worktree, model, thinking, pi_flags=flags
-            ),
-            tolerated=("timeout", "agent_not_ready"),
-        )
-        activity.record_pane_agent(pane, kind)
+        pane = None
+        try:
+            pane = herdr(
+                "pane", "split", record["pane_id"], "--direction", "right", "--cwd", str(worktree), "--no-focus"
+            )["pane"]["pane_id"]
+            model = config.start_model if kind == config.start_agent else None
+            thinking = config.start_thinking if config.start_thinking in thinking_levels(kind) else None
+            flags = (
+                pi_extensions.check(pi_extensions.REVIEWER_FLAGS, "reviewer", merger.store, ref)
+                if kind == "pi"
+                else None
+            )
+            # A startup prompt waits for the user, and a busy writer never looks ready: the worker watches it.
+            herdr(
+                "agent",
+                "start",
+                f"hb-{ref.lower()}-pr",
+                "--kind",
+                kind,
+                "--pane",
+                pane,
+                "--",
+                *reviewer_arguments(
+                    kind, prompt_text(folder, ref, command), folder, worktree, model, thinking, pi_flags=flags
+                ),
+                tolerated=("timeout", "agent_not_ready"),
+            )
+            activity.record_pane_agent(pane, kind)
+        except HerdboardError:
+            # A writer that did not start leaves no empty pane and no request folder behind.
+            try:
+                if pane is not None:
+                    herdr("pane", "close", pane, tolerated=("pane_not_found",))
+            finally:
+                shutil.rmtree(folder, ignore_errors=True)
+            raise
         own, writer = True, f"a {kind} writer agent"
     data.update(
         folder=str(folder),
