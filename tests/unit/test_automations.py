@@ -1584,6 +1584,33 @@ class DoctorTests(unittest.TestCase):
         self.write('[[automation]]\nid = "a001"\ntitle = "x"\nschedule = "every day"\nboard = "plain"\n')
         self.assertEqual(self.codes(), ["automation_board_no_repo"])
 
+    def test_saved_fields_that_fail_the_save_check_are_errors(self):
+        for field in (
+            'agent = "nope"',
+            'model = "bad model"',
+            'thinking = "bogus"',
+            'type = "nosuchtype"',
+            'tags = ["bad tag"]',
+        ):
+            with self.subTest(field=field):
+                self.write(
+                    f'[[automation]]\nid = "a001"\ntitle = "x"\nschedule = "every day"\nboard = "inbox"\n{field}\n'
+                )
+                found = self.doctor.diagnose(self.config_file, offline=True)["findings"]
+                invalid = [f for f in found if f["code"] == "automation_invalid"]
+                self.assertEqual(len(invalid), 1)
+                self.assertEqual(invalid[0]["level"], "error")
+                self.assertEqual(invalid[0]["path"], str(automations.definitions_path(self.store.config)))
+
+    def test_a_factory_automation_on_inbox_is_an_error(self):
+        self.write(
+            '[[automation]]\nid = "a001"\ntitle = "x"\nschedule = "every day"\nboard = "inbox"\nfactory = true\n'
+        )
+        found = self.doctor.diagnose(self.config_file, offline=True)["findings"]
+        invalid = [f for f in found if f["code"] == "automation_invalid"]
+        self.assertEqual(len(invalid), 1)
+        self.assertIn("factory automation needs a repository board", invalid[0]["message"])
+
     def test_a_factory_automation_without_a_contract_is_an_error(self):
         board = self.store.config.todos_dir / "boards" / "repo"
         (board / "cards").mkdir(parents=True)

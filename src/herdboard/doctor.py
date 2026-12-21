@@ -637,8 +637,9 @@ def check_promotions(path, store):
 
 
 def check_automations(store):
-    """The automations file parses, each schedule parses, each board exists, the IDs are unique, each factory
-    automation has a plan with a herdboard-verification block, and the timer that runs them is active."""
+    """The automations file parses, each saved field passes the save check, each schedule parses, each board
+    exists, the IDs are unique, each factory automation has a plan with a herdboard-verification block, and the
+    timer that runs them is active."""
     from . import automations
 
     path = automations.definitions_path(store.config)
@@ -688,6 +689,11 @@ def check_automations(store):
                             fix=f"herdboard automation edit {item.id} --board BOARD",
                         )
                     )
+        # The schedule and board have their own findings below.
+        try:
+            automations._check(store, item, check_schedule=False, check_board=False)
+        except HerdboardError as error:
+            findings.append(finding("error", "automation_invalid", f"{item.id}: {error}", path))
         # An ID that is not valid names no plan folder.
         problem = automations.plan_problem(store.config, item) if automations.AUTOMATION_ID.match(item.id) else None
         if problem is not None:
