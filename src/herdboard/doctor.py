@@ -12,7 +12,7 @@ from pathlib import Path
 
 from . import card_file, linear_source, prompts
 from .card_file import BoardFile, CardFile
-from .config import MERGE_MODES, OBSOLETE_KEYS, Config, config_path, load_config
+from .config import MERGE_MODES, OBSOLETE_KEYS, PR_FEEDBACK_PROMPTS, Config, config_path, load_config
 from .identity import IdentityError, _canonical_identity, repo_identity
 from .linear import LinearAuthError, LinearError, LinearNetworkError
 from .linear_links import parse_links
@@ -170,6 +170,10 @@ def check_board(store, board):
     board_path = path / BOARD_FILE
     if file.merge not in (None, *MERGE_MODES):
         findings.append(finding("error", "board_invalid", "merge must be local or pr.", board_path))
+    if file.pr_feedback_prompt not in (None, *PR_FEEDBACK_PROMPTS):
+        findings.append(
+            finding("error", "board_invalid", "pr_feedback_prompt must be private, all or off.", board_path)
+        )
     try:
         parse_links(file.tables("linear-projects"))
     except FormatError as error:

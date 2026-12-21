@@ -280,6 +280,18 @@ class DoctorTests(unittest.TestCase):
         self.board("b", cards=[], top='repo = "github.com/acme/api"')
         self.assertEqual(len(self.findings("duplicate_repo", expect=1)), 1)
 
+    def test_invalid_pr_feedback_prompt(self):
+        path = self.board(top='pr_feedback_prompt = "bogus"')
+        (found,) = self.findings("board_invalid", expect=1)
+        self.assertEqual(found["level"], "error")
+        self.assertEqual(found["path"], str(path / "board.toml"))
+        self.assertIn("pr_feedback_prompt", found["message"])
+
+    def test_valid_pr_feedback_prompt_has_no_finding(self):
+        for index, value in enumerate(("private", "all", "off")):
+            self.board(f"b{index}", cards=[], top=f'pr_feedback_prompt = "{value}"')
+        self.assertEqual(self.findings("board_invalid"), [])
+
     def test_invalid_linear_projects(self):
         path = self.board(top='linear-projects = "wrong"')
         found = self.findings("linear_links_invalid", expect=1)
