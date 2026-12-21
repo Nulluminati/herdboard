@@ -882,3 +882,22 @@ class HookDoctorTests(unittest.TestCase):
             ],
         )
         self.assertTrue(all(f["path"] == str(self.hooks.definitions_path(self.store.config)) for f in self.findings()))
+
+    def test_hook_rejected_by_validation(self):
+        cases = [
+            ('name = "Bad hook"\nevent = "card.moved"\naction = "bogus"', "Unknown action"),
+            ('name = "Bad hook"\nevent = "card.moved"\naction = "notify"\ntimeout = 0', "timeout"),
+            ('name = "Bad hook"\nevent = "card.moved"\naction = "notify"\ntimeout = 3601', "timeout"),
+            ('name = "Bad hook"\nevent = "card.merged"\naction = "notify"\nto = "Review"', "card.moved"),
+            ('name = "Bad hook"\nevent = "card.merged"\naction = "notify"\nto = ""', "card.moved"),
+            ('name = "Bad hook"\nevent = "card.moved"\naction = "notify"\ncommand = "echo hi"', "command"),
+            ('name = "Bad hook"\nevent = "card.moved"\naction = "notify"\nautomation = "a000"', "automation"),
+            ('name = " "\nevent = "card.moved"\naction = "notify"', "name"),
+        ]
+        for body, text in cases:
+            with self.subTest(text=text, body=body):
+                self.write(f'[[hook]]\nid = "h1a2"\n{body}\n')
+                found = self.findings()
+                self.assertEqual([(f["code"], f["level"]) for f in found], [("hook_invalid", "error")])
+                self.assertIn(text, found[0]["message"])
+                self.assertEqual(found[0]["path"], str(self.hooks.definitions_path(self.store.config)))

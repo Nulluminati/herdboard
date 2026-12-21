@@ -714,8 +714,9 @@ def check_automations(store):
 
 
 def check_hooks(store):
-    """The hooks file parses, the IDs are unique, and each hook has a known event, an existing board, the
-    command of a run hook and the automation of an automation hook. A bad hook never fires."""
+    """The hooks file parses, the IDs are unique, and each hook passes the checks of `hooks._check`: a name,
+    a known event and action, a column only on card.moved, an existing board, the command of a run hook or
+    the automation of an automation hook, and a timeout from 1 to 3600 seconds."""
     from . import automations, hooks
 
     path = hooks.definitions_path(store.config)
@@ -784,6 +785,67 @@ def check_hooks(store):
                     f"{item.id}: a run hook without a command; each run of the hook fails.",
                     path,
                     fix=f"herdboard hook edit {item.id} --command COMMAND",
+                )
+            )
+        if not item.name.strip():
+            findings.append(
+                finding(
+                    "error",
+                    "hook_invalid",
+                    f"{item.id}: A hook needs a name.",
+                    path,
+                    fix=f"herdboard hook edit {item.id} --name NAME",
+                )
+            )
+        if item.action not in hooks.ACTIONS:
+            findings.append(
+                finding(
+                    "error",
+                    "hook_invalid",
+                    f"{item.id}: Unknown action {item.action!r}; each run of the hook fails. "
+                    f"Actions: {', '.join(hooks.ACTIONS)}.",
+                    path,
+                    fix=f"herdboard hook edit {item.id} --action ACTION",
+                )
+            )
+        if item.to is not None and item.event != "card.moved":
+            findings.append(
+                finding(
+                    "error",
+                    "hook_invalid",
+                    f"{item.id}: Only a card.moved hook takes a column (--to); the hook never fires.",
+                    path,
+                    fix=f'herdboard hook edit {item.id} --to ""',
+                )
+            )
+        if item.action != "run" and (item.command or "").strip():
+            findings.append(
+                finding(
+                    "error",
+                    "hook_invalid",
+                    f"{item.id}: Only a run hook takes a command.",
+                    path,
+                    fix=f'herdboard hook edit {item.id} --command ""',
+                )
+            )
+        if item.action != "automation" and item.automation:
+            findings.append(
+                finding(
+                    "error",
+                    "hook_invalid",
+                    f"{item.id}: Only an automation hook takes an automation.",
+                    path,
+                    fix=f'herdboard hook edit {item.id} --automation ""',
+                )
+            )
+        if not 1 <= item.timeout <= hooks.MAX_TIMEOUT:
+            findings.append(
+                finding(
+                    "error",
+                    "hook_invalid",
+                    f"{item.id}: The timeout must be 1 to {hooks.MAX_TIMEOUT} seconds.",
+                    path,
+                    fix=f"herdboard hook edit {item.id} --timeout {hooks.DEFAULT_TIMEOUT}",
                 )
             )
     return findings
