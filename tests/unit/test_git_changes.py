@@ -12,7 +12,6 @@ from unittest.mock import patch
 from herdboard import git_changes
 from herdboard.git_changes import Changes
 from herdboard.store import CardView
-from support.git_env import isolated
 
 
 def card(ref, worktree=True, repoless=False):
@@ -38,7 +37,6 @@ class WorktreeCase(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        self.enterContext(patch.dict(os.environ, isolated()))
         self.repo = self.root / "repo"
         self.repo.mkdir()
         self.git(self.repo, "init", "-q", "-b", "main")

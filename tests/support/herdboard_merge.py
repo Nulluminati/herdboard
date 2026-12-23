@@ -1,11 +1,9 @@
 import json
-import os
 import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
 from herdboard import activity, merge, pr_write, start
-from support.git_env import isolated
 from support.herdboard_review import PaneHerdr, ReviewTestCase
 
 
@@ -45,7 +43,6 @@ class GitHerdr(PaneHerdr):
 class MergeTestCase(ReviewTestCase):
     def setUp(self):
         super().setUp()
-        self.enterContext(patch.dict(os.environ, isolated()))
         self.fake.__class__ = GitHerdr
         self.merger = merge.Merger(self.store, self.repo)
 

@@ -13,7 +13,6 @@ from herdboard import activity, cli, costs, prompts, start, watch
 from herdboard.config import load_config
 from herdboard.model import ConflictError, IoError
 from herdboard.store import Store
-from support.git_env import isolated
 from support.herdboard_cli import CliTestCase, git
 from support.herdboard_start import FakeHerdr
 from support.paths import ROOT
@@ -559,7 +558,6 @@ class CommandTests(CliTestCase):
 
     def started_worktree(self, ref):
         """A worktree of the repository on the branch feat/x, with a start record for the card."""
-        self.enterContext(mock.patch.dict(os.environ, isolated()))
         (self.repo / "app.py").write_text("one\n")
         git(self.repo, "add", ".")
         git(self.repo, "commit", "-q", "-m", "init")

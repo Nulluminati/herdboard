@@ -13,7 +13,6 @@ from herdboard import activity, pi_extensions, start
 from herdboard.config import Config, config_path
 from herdboard.identity import repo_identity
 from herdboard.store import Store
-from support.git_env import isolated
 from support.herdboard_cli import CliTestCase
 from support.herdboard_costs import before, mark_captures
 from support.herdboard_start import FakeHerdr
@@ -1537,7 +1536,7 @@ class NewRepositoryStartTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        env = patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root / "state"), **isolated()})
+        env = patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root / "state")})
         env.start()
         self.addCleanup(env.stop)
         self.config = Config(todos_dir=self.root / "todos", projects_dir=self.root / "Projects")

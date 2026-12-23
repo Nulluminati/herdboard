@@ -12,7 +12,6 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from herdboard import activity, agent_review, attachments, costs, pi_extensions, prompts, review, sandbox, start
-from support.git_env import isolated
 from support.herdboard_agent_review import NO_FINDINGS, ReviewerHerdr, findings_text
 from support.herdboard_cli import CliTestCase
 from support.herdboard_costs import before, cost_agent, mark_captures
@@ -52,7 +51,6 @@ class ReadChangeTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.repo = Path(temp.name)
-        self.enterContext(patch.dict(os.environ, isolated()))
         self.git("init", "-q", "-b", "main")
         (self.repo / "a.txt").write_text("a\n")
         self.git("add", "-A")

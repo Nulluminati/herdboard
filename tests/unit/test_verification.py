@@ -12,7 +12,6 @@ from unittest.mock import patch
 from herdboard import attachments, verification
 from herdboard.config import Config
 from herdboard.store import Store
-from support.git_env import isolated
 from support.herdboard_store import write_board
 from support.herdboard_verification import CONTRACT, approval, block, contract, plan, result, write_report
 
@@ -367,7 +366,6 @@ class ReportTests(EvidenceTestCase):
 
 class TreeStateTests(unittest.TestCase):
     def setUp(self):
-        self.enterContext(patch.dict(os.environ, isolated()))
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.repo = Path(temp.name)

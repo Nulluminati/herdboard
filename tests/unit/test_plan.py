@@ -25,7 +25,6 @@ from herdboard import (
 from herdboard.config import Config
 from herdboard.identity import repo_identity
 from herdboard.store import Store
-from support.git_env import isolated
 from support.herdboard_cli import CliTestCase
 from support.herdboard_costs import before, mark_captures
 from support.herdboard_plan import PlanHerdr
@@ -569,7 +568,6 @@ class NoRepositoryPlanTests(PlanTestCase):
 
     def setUp(self):
         super().setUp()
-        self.enterContext(patch.dict(os.environ, isolated()))
         self.inbox_card = self.store.add(self.store.ensure_inbox(), "Research corvid memory #feature")
         self.plan_file = attachments.plan_path(self.config, self.inbox_card.ref)
 

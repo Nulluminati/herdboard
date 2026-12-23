@@ -11,7 +11,6 @@ from herdboard import activity, attachments, watch
 from herdboard.config import load_config
 from herdboard.model import ConflictError, NotFoundError
 from herdboard.store import Store
-from support.git_env import isolated
 from support.herdboard_cli import CliTestCase
 
 
@@ -122,7 +121,6 @@ class WatchTests(CliTestCase):
         self.assertEqual(result["baseline"][ref]["head"], "abc1234")
 
     def test_branch_head_reads_the_start_record(self):
-        self.enterContext(mock.patch.dict(os.environ, isolated()))
         worktree = Path(self.tmp.name) / "work"
         worktree.mkdir()
         subprocess.run(["git", "-C", str(worktree), "init", "-q", "-b", "main"], check=True, capture_output=True)
