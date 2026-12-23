@@ -1,4 +1,4 @@
-"""The Git environment that the tests which make commits run with.
+"""The Git environment that every test runs with; `tests/conftest.py` sets it.
 
 Git reads these variables before the machine's config, so a commit needs no
 global user.name, user.email or commit.gpgsign.
@@ -15,5 +15,5 @@ IDENTITY = {
 
 
 def isolated():
-    """The environment for a commit that does not depend on the machine's Git config."""
+    """The environment for Git commands that do not depend on the machine's Git config."""
     return {**IDENTITY, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
