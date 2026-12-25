@@ -127,6 +127,8 @@ The detail of a Linear card also lists the issue's Linear attachments, such as p
 
 When `start` starts the work agent, its brief includes the `plan.md` attachment in full, and lists the other attachments by path. `review` and a rebase conflict give a brief only to a new agent, when the card's agent is gone. A running agent gets no new brief. An agent review gets the path of each attachment, and checks the work against the plan.
 
+`plan.md` must be a regular file, not a link. When herdboard cannot read the plan, the agent starts without it, and the log says `The agent does not get the plan: <reason>`. A factory run does not start.
+
 ## Activity log
 
 Each card has a log in `log.md` in its card folder. A Linear card's log is in `<todos_dir>/.herdboard/linear/<ENG-123>/log.md`. One entry is one line:
@@ -212,7 +214,7 @@ Herdr restores the pane after a restart, but as a bare shell: it keeps the label
 
 When the card's agent no longer runs, `review` starts a new one of the same kind. Its first message has the card and the full log.
 
-The agent reviewer gets the commits since the base, the uncommitted changes and the untracked files. It starts in a split as `hb-<id>-review`, in the background: herdboard does not move you to the card's workspace. It may run any read-only command in a sandbox that writes only its review folder and reaches only GitHub. See [Agent permissions](agent-permissions.md). No card reviewer may run project code, tests or builds from the shell, or start servers. Every reviewer may use `terminal-browser` to check pages, HTML files and servers that already run. The reviewer writes `findings.json`: confirmed problems, questions and limits. See [The findings file](factory-runs.md#the-findings-file). A background worker waits up to 30 minutes for the findings. A reviewer that writes an invalid file, or ends its turn without one, gets one repair prompt with the problems; a second failure fails the review. Then the worker closes the reviewer pane, logs `Agent review by <kind> done: <P> problems, <Q> questions.`, and sends the findings to the card's agent. The agent answers with a table: one row for each finding, with its number, a short description, its severity, and whether the agent agrees or disagrees, and why. The agent logs its answer, changes no code, and waits for you. A Herdr notification tells you when the review is done or failed.
+The agent reviewer gets the commits since the base, the uncommitted changes and the untracked files. It starts in a split as `hb-<id>-review`, in the background: herdboard does not move you to the card's workspace. It may run any read-only command in a sandbox that writes only its review folder and reaches only GitHub. See [Agent permissions](agent-permissions.md). No card reviewer may run project code, tests or builds from the shell, or start servers. Every reviewer may use `terminal-browser` to check pages, HTML files and servers that already run. The reviewer writes `findings.json`: confirmed problems, questions and limits. See [The findings file](factory-runs.md#the-findings-file). A background worker waits up to 30 minutes for the findings. A reviewer that writes an invalid file, or ends its turn without one, gets one repair prompt with the problems; a second failure fails the review. Then the worker closes the reviewer pane, logs `Agent review by <kind> done: <P> problems, <Q> questions.`, and sends the findings to the card's agent. The agent answers with a table: one row for each finding, with its number, a short description, its severity, and whether the agent agrees or disagrees, and why. The agent logs its answer, changes no code, and waits for you. A Herdr notification tells you when the review is done or failed. When a later review replaced this one, herdboard does not send its findings.
 
 ### Decide on an agent review
 
@@ -249,7 +251,7 @@ Pull request:
 
 When the branch already has an open pull request, `merge --pr` only pushes the new commits. `--rewrite` also has an agent write the title and description again, which replaces edits made on GitHub. On the board, `m` asks before it rewrites.
 
-A failure logs `PR not opened: <reason>` and shows a notification.
+A failure logs `PR not opened: <reason>` and shows a notification. When the writer agent does not start, `merge` stops with the error. herdboard closes the writer pane and removes the request.
 
 ### PR feedback
 
@@ -283,7 +285,7 @@ After CI fails on 3 pushes in a row that the agent was told about, herdboard log
 
 `herdboard pr-sync <id>` sends a started card's written description to its open pull request. It runs `merge.push_branch`, then replaces the GitHub title and description with the card's `pr.md`. The card's agent may run it for its own card, so the user can ask the agent for text changes after `m` opened the draft. The agent edits `pr.md` and runs `pr-sync`.
 
-The start record keeps the folder of the last written `pr.md`. Without one, the command fails with `no_description`. `herdboard pr-sync <id> --fetch` writes the current GitHub title and body to a new `pr.md` first, and prints its path: the agent edits that file and runs `pr-sync` again. `--fetch` changes nothing on GitHub. It covers a pull request that opened before this command existed, or one opened by hand.
+The start record keeps the folder of the last written `pr.md`. Without one, the command fails with `no_description`. `herdboard pr-sync <id> --fetch` writes the current GitHub title and body to a new `pr.md` first, and prints its path: the agent edits that file and runs `pr-sync` again. `--fetch` changes nothing on GitHub. `pr.md` must be a regular file, not a link: else the command stops with `pr_failed`. It covers a pull request that opened before this command existed, or one opened by hand.
 
 A sync replaces the GitHub title and body, and so overwrites edits made on the GitHub web page. A sync stops when the worktree has uncommitted or untracked files (`worktree_dirty`). Both modes stop when an agent still writes the description (`pr_writing`), and when the branch has no open pull request (`no_pr`). `--fetch` reads GitHub only: a dirty worktree does not stop it.
 

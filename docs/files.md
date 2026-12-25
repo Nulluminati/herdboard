@@ -103,7 +103,7 @@ Convert your real todos in this order:
 
 ## Repository identity
 
-herdboard finds a repository's board from its `origin` remote, as `host/owner/repo`. SSH and HTTPS remotes give the same identity. The board stores it in `repo` in `board.toml`. All worktrees of a repository share its board. A repository without a remote uses the path of its main checkout.
+herdboard finds a repository's board from its `origin` remote, as `host/owner/repo`. SSH and HTTPS remotes give the same identity. For a GitHub repository, letter case does not matter. The board stores it in `repo` in `board.toml`. All worktrees of a repository share its board. A repository without a remote uses the path of its main checkout.
 
 ## Writes
 

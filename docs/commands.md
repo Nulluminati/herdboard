@@ -101,16 +101,16 @@ herdboard shows the result and asks before it writes. The original file does not
 
 `herdboard doctor` reports problems with a level, a code and a fix when there is one. It checks:
 
-- Boards and card files that do not parse, duplicate card IDs, and two boards with the same repository
+- Boards and card files that do not parse, a `merge` or `pr_feedback_prompt` value in `board.toml` that is not valid, duplicate card IDs, and two boards with the same repository
 - Board folders that have no `board.toml`, and the card folders under them that no command can read. A folder that holds no card folders gets a warning with a hint to delete or move it
 - Cards that `board.toml` lists twice or does not list, listed cards without a folder, and the done column
 - Old Markdown boards that `convert-store` did not convert yet, and config keys that herdboard no longer reads
 - The config file, and Linear links, labels, pinned issues and the API key
 - Sub-cards whose parent is missing
 - Prompt files that herdboard does not read, that are empty, unreadable or not regular files, or that lose their form in a one-line prompt (see [Prompts](prompts.md#doctor))
-- Automations whose runs fail: a bad schedule, a missing board, a board without a repository, or a factory automation without a valid `herdboard-verification` block
+- Automations whose runs fail: a bad schedule, a missing board, a board without a repository, another field that is not valid (see [Automations](automations.md#the-automations-tab)), or a factory automation without a valid `herdboard-verification` block
 - Hooks that never fire or always fail: a `hooks.toml` that is not valid, an ID used twice or not in the form `h3k2`, an unknown event or action, a column on an event other than `card.moved`, a timeout outside 1 to 3600 seconds, a missing board or automation, a `run` hook without a command, and a command or automation on the wrong action (see [Hooks](hooks.md#where-the-output-goes))
-- Unfinished `promote` records, old start records and old checkout paths. A start record whose `steps_done`, `factory`, `agent_review` or `pr_write` value has the wrong type gets `state_invalid`
+- Unfinished `promote` records, old start records and old checkout paths. A start record whose `worktree_path`, `pr_checked`, `steps_done`, `factory`, `agent_review` or `pr_write` value has the wrong type gets `state_invalid`
 - Whether `herdr` and `gh` are on the path
 - Whether `hunk` is on the path and has the `hunk-gh-review` extension. These are warnings: the board works without them
 

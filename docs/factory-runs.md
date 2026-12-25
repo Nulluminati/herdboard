@@ -34,7 +34,7 @@ A card review and each factory lens write the same `findings.json`:
 }
 ```
 
-A problem is a confirmed problem: it names its path and line and the failure or code path that shows it. `severity` is `high`, `medium` or `low`. `line` is a line number from 1, or `null` for a point about the whole file. A question is a concern that the reviewer cannot prove. A limit says what the reviewer could not check: it is not a finding and does not start another round. Empty lists mean no findings. herdboard refuses unknown keys and keys given twice.
+A problem is a confirmed problem: it names its path and line and the failure or code path that shows it. `severity` is `high`, `medium` or `low`. `line` is a line number from 1, or `null` for a point about the whole file. A question is a concern that the reviewer cannot prove. A limit says what the reviewer could not check: it is not a finding and does not start another round. Empty lists mean no findings. herdboard refuses unknown keys and keys given twice. The file must be a regular file, not a link.
 
 The findings are numbered for `herdboard decide`: the problems are 1 to P in file order, then the questions continue from P+1. Limits have no number.
 

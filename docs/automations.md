@@ -86,7 +86,7 @@ When at least one automation is on and the timer is not active, the status line 
 | `escape` | Back to the board |
 | `G` | Go to the [Hooks tab](hooks.md#the-hooks-tab) |
 
-A pause, a resume or an edit checks only the fields that it changes. A change of the agent also checks the thinking level, and a change that turns on factory mode also checks the board. A saved board, type, preset, schedule, agent, model, thinking level or tag that became invalid later does not block it. The same applies to `automation pause`, `resume` and `edit`.
+A pause, a resume or an edit checks only the fields that it changes. A change of the agent also checks the thinking level, and a change that turns on factory mode also checks the board. A saved board, type, preset, schedule, agent, model, thinking level or tag that became invalid later does not block it. The same applies to `automation pause`, `resume` and `edit`. `herdboard doctor` reports a saved title, type, tag, preset, agent, model or thinking level that is not valid as `automation_invalid`. A schedule or a board has its own code, such as `automation_schedule_invalid`.
 
 Limits:
 

@@ -41,7 +41,7 @@ Keys on the list:
 | `escape` | Close the search box, else clear the search, else go back to the board |
 | `G` | Go to the [Automations tab](automations.md) |
 
-The icons follow `icon_style` in the config: Nerd Font icons with `nerd`, plain symbols (● ◌ ◆ … ✓ ✗ ↑) otherwise. When the "Herdr Agent Icons Max" font of the [agent-icons](../agent-icons/README.md) plugin is installed, a local agent review shows the logo of its agent.
+The icons follow `icon_style` in the config: Nerd Font icons with `nerd`, plain symbols (● ◌ ◆ … ✓ ✗ ↑) otherwise. When the "Herdr Agent Icons Max" font of the [agent-icons](https://github.com/Nulluminati/herdr-extensions/tree/main/plugins/agent-icons) plugin is installed, a local agent review shows the logo of its agent.
 
 The Herdr action `nulluminati.herdboard.prs` opens the board on this list. A suggested key:
 

@@ -52,4 +52,5 @@ uv run pre-commit install          # once per clone: ruff before each commit
 - The board asks GitHub for the latest release at start. `tests/conftest.py` sets `HERDBOARD_NO_UPDATE_CHECK=1` for every test; a test of the check removes it and patches `herdboard.updates.latest_release`.
 - `tests/fixtures/prompts/*.txt` pin the default text of every agent prompt, byte for byte. A change to a prompt or to a default section in `src/herdboard/prompts/` needs the same change in its fixture.
 - `tests/conftest.py` points the global prompt folder at a folder that does not exist, so no test reads the user's `~/.config/herdboard/prompts/`. A test of the global layer passes `--config` or sets `HERDBOARD_CONFIG`.
+- `tests/conftest.py` keeps the machine's Git config out of every test and sets a test identity (`tests/support/git_env.py`). Do not isolate Git again in a test setup.
 - `tests/conftest.py` also gives every test notification a lifetime that no test run reaches. Textual reaps a toast five wall-clock seconds after it is raised, and a test reads notifications after waiting for an app to go idle, which can take longer than that under `pytest -n auto`.

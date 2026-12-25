@@ -156,7 +156,7 @@ The builder's brief has a Verification evidence section with the run's evidence 
 | `exit_code` | Required for a `command_output` check that passed or failed. A pass needs `0`. |
 | `evidence` | Files in the evidence folder. A pass needs at least one non-empty file. |
 
-herdboard reads only bounded files inside the evidence folder. It refuses a report that links outside the folder. As evidence, it refuses absolute paths, `..`, links that leave the folder, names that are not valid file names, missing or empty files, and the report itself. It reads at most 256 KB of report, 4 MB per evidence file and 32 MB in all.
+herdboard reads only bounded files inside the evidence folder. It refuses a report that is a link or is not a regular file. As evidence, it refuses absolute paths, `..`, links that leave the folder, names that are not valid file names, missing or empty files, and the report itself. It reads at most 256 KB of report, 4 MB per evidence file and 32 MB in all.
 
 Each round's prompt asks the builder to run the checks again after its fixes. Earlier output, such as a failing test before the fix, can stay as an extra file. It does not replace the final result.
 
@@ -198,7 +198,7 @@ An exception names one blocked or inapplicable check, a reason and the remaining
 
 herdboard never raises a verdict. When the approver writes `changes needed`, the result is `changes needed`.
 
-herdboard checks the format of `approval.json` when the approver ends its turn: the version, the verdict word, one outcome per criterion, and the shape of the exceptions. A format problem, or no file, gets one repair prompt. A second failure stops the run with `Factory approver failed`. Evidence problems, such as stale evidence, a dirty tree or an exception for a passed check, get no repair prompt: the approver cannot fix them, so they only make the verdict `changes needed`.
+herdboard checks the format of `approval.json` when the approver ends its turn: the version, the verdict word, one outcome per criterion, and the shape of the exceptions. `approval.json` must be a regular file, not a link. A format problem, or no file, gets one repair prompt. A second failure stops the run with `Factory approver failed`. Evidence problems, such as stale evidence, a dirty tree or an exception for a passed check, get no repair prompt: the approver cannot fix them, so they only make the verdict `changes needed`.
 
 The card gets `factory-verdict.md`. Its first line is the effective verdict. An Evidence gate section lists the reasons when herdboard changed the verdict, and the exceptions that stand. The approver's verdict from `approval.json` follows, then its `verdict.md` prose unchanged, or `(no verdict.md)`. The log says `Factory done: approve.`, `Factory done: changes needed.`, or `Factory done: changes needed. The evidence gate found N problems: see factory-verdict.md.`
 
