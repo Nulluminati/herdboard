@@ -153,7 +153,10 @@ class ConfigTest(unittest.TestCase):
         path = self.write(self.dir / "a.toml", original)
         path.chmod(0o640)
         save_display_config(path, icon_style="nerd", tag_style="block")
-        self.assertEqual(path.read_text(), original.replace('"plain"', '"nerd"').replace("'round'", '"block"'))
+        basic = original.replace('"plain"', '"nerd"').replace("'round'", '"block"')
+        literal = original.replace('"plain"', '"nerd"').replace("'round'", "'block'")
+        # tomlkit writes the replaced tag_style as a basic string before 0.15.3 and as a literal string from 0.15.3.
+        self.assertIn(path.read_text(), (basic, literal))
         self.assertEqual(path.stat().st_mode & 0o777, 0o640)
         self.assertEqual(load_config(path).theme, "nord")
 
