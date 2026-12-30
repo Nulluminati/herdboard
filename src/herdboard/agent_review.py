@@ -19,6 +19,7 @@ from pathlib import Path
 from . import activity, attachments, costs, findings, pi_extensions, sandbox
 from . import start as start_module
 from .config import AGENTS, THINKING_LEVELS, paired_model, thinking_levels
+from .files import read_text_regular
 from .model import HerdboardError
 from .prompts import Prompts, for_card, log_use
 from .review import Reviewer, ReviewError
@@ -578,7 +579,7 @@ def _forget(ref: str, folder: Path, reviewed: dict | None = None) -> dict | None
 def wait(store, ref, folder: Path, writer=None, config_file: Path | None = None) -> int:
     """The background worker: wait for the findings and deliver them. Returns the exit code."""
     try:
-        review = json.loads((Path(folder) / "review.json").read_text(encoding="utf-8"))
+        review = json.loads(read_text_regular(Path(folder) / "review.json", encoding="utf-8"))
     except (OSError, ValueError) as error:
         print(f"herdboard: cannot read the agent review in {folder}: {error}", file=sys.stderr)
         return 1

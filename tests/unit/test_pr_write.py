@@ -438,6 +438,26 @@ class WaitTests(PrWriteTestCase):
             pr_write._push_text(self.worktree, self.branch, self.main_branch(), self.folder, None)
         self.assertIn("not a regular file", str(raised.exception))
 
+    def test_the_worker_does_not_accept_a_fifo_request(self):
+        self.request()
+        path = self.folder / "pr_write.json"
+        path.unlink()
+        os.mkfifo(path)
+        self.assertEqual(self.wait(), 1)
+        self.assertIn("cannot read the pull request request", self.errors.getvalue())
+        self.assertEqual(self.created(), [])
+
+    def test_the_worker_does_not_read_a_symlinked_request(self):
+        self.request()
+        outside = self.root / "outside-pr-write.json"
+        outside.write_text((self.folder / "pr_write.json").read_text())
+        path = self.folder / "pr_write.json"
+        path.unlink()
+        path.symlink_to(outside)
+        self.assertEqual(self.wait(), 1)
+        self.assertIn("not a regular file", self.errors.getvalue())
+        self.assertEqual(self.created(), [])
+
     def test_the_worker_does_not_accept_a_fifo_description(self):
         self.fake.findings = None
         self.request()

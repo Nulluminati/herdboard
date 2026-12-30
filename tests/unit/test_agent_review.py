@@ -826,6 +826,26 @@ class WaitTests(AgentReviewTestCase):
         self.assertEqual(self.reviewer_prompts(), [])
         self.assertIn("stopped before it wrote", self.log()[-1])
 
+    def test_the_worker_does_not_accept_a_fifo_review_request(self):
+        self.request()
+        path = self.folder / "review.json"
+        path.unlink()
+        os.mkfifo(path)
+        self.assertEqual(self.wait(), 1)
+        self.assertIn("cannot read the agent review", self.errors.getvalue())
+        self.assertEqual(self.calls("pane", "close"), [])
+
+    def test_the_worker_does_not_read_a_symlinked_review_request(self):
+        self.request()
+        outside = self.root / "outside-review.json"
+        outside.write_text((self.folder / "review.json").read_text())
+        path = self.folder / "review.json"
+        path.unlink()
+        path.symlink_to(outside)
+        self.assertEqual(self.wait(), 1)
+        self.assertIn("not a regular file", self.errors.getvalue())
+        self.assertEqual(self.calls("pane", "close"), [])
+
     def test_ready_findings_save_the_reviewed_head(self):
         result = self.request()
         self.assertEqual(self.wait(), 0)

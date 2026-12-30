@@ -39,6 +39,15 @@ def open_regular(path: Path):
         yield stream
 
 
+def read_text_regular(path: Path, encoding: str = "utf-8", errors: str = "strict") -> str:
+    """The text of `path` when it is a regular file and not a symlink.
+
+    Raises NotRegularFile for a symlink or another non-regular file, FileNotFoundError for a missing
+    file, and OSError for other failures."""
+    with open_regular(path) as stream:
+        return stream.read().decode(encoding, errors=errors)
+
+
 def is_regular(path: Path) -> bool:
     """True when `path` is a regular file and not a symlink. Does not open the file, so it cannot block."""
     try:

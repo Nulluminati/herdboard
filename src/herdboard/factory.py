@@ -36,6 +36,7 @@ from .agent_review import (
     write_change,
 )
 from .config import LENSES, FactoryRun, Role
+from .files import read_text_regular
 from .linear_cards import LINEAR_REF
 from .linear_states import refuse
 from .model import HerdboardError, NotFoundError
@@ -534,7 +535,7 @@ def wait_round(ref, state_folder: Path, review: dict, store=None) -> dict:
 def round_confirmed(path: Path) -> int:
     """The confirmed problems in a round's `findings.json`, over its lenses. 0 for a missing or broken file."""
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
+        value = json.loads(read_text_regular(path, encoding="utf-8"))
         return sum(len(entry.get("findings", {}).get("problems", [])) for entry in value["lenses"].values())
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return 0
@@ -958,7 +959,7 @@ def run_approver(store, ref, record, card, writer=None, config_file: Path | None
     report.problems += _late_problems(store, ref, state, worktree, report, head)
     effective, reasons, exceptions = verification.gate(contract, report, approval)
     try:
-        text = (approver_folder / "verdict.md").read_text(encoding="utf-8-sig", errors="replace")
+        text = read_text_regular(approver_folder / "verdict.md", encoding="utf-8-sig", errors="replace")
     except OSError:
         # The prose is optional: a missing or unreadable file must not hold back the verdict.
         text = None

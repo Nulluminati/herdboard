@@ -585,6 +585,17 @@ class RoundTests(FactoryTestCase):
         self.assertTrue({entry["pane_id"] for entry in review["reviewers"]} <= closed)
         self.assertEqual(self.state()["panes"], [])
 
+    def test_a_fifo_or_symlink_round_findings_file_counts_zero_without_blocking(self):
+        path = self.root / "round-1" / "findings.json"
+        path.parent.mkdir(parents=True)
+        os.mkfifo(path)
+        self.assertEqual(factory.round_confirmed(path), 0)
+        path.unlink()
+        outside = self.root / "outside-findings.json"
+        outside.write_text('{"lenses": {"code": {"findings": {"problems": [{}]}}}}')
+        path.symlink_to(outside)
+        self.assertEqual(factory.round_confirmed(path), 0)
+
     def test_wait_round_records_the_reviewers_cost_before_their_panes_close(self):
         self.write_plan(verified_plan(lenses="security, code"))
         self.start_factory()
@@ -1228,6 +1239,35 @@ class GateTests(FactoryTestCase):
         message, text = self.finish()
         self.assertEqual(message, "Factory done: approve.")
         self.assertIn("(no verdict.md)", text)
+
+    def test_a_fifo_verdict_md_does_not_hang_the_approver(self):
+        self.write_evidence()
+
+        def pipe_in_its_place():
+            path = self.folder / "approver" / "verdict.md"
+            path.unlink()
+            os.mkfifo(path)
+
+        self.fake.on_approve = pipe_in_its_place
+        message, text = self.finish()
+        self.assertEqual(message, "Factory done: approve.")
+        self.assertIn("(no verdict.md)", text)
+
+    def test_a_symlinked_verdict_md_is_refused_not_read(self):
+        self.write_evidence()
+        outside = self.root / "outside-verdict.md"
+        outside.write_text("outside text")
+
+        def link_in_its_place():
+            path = self.folder / "approver" / "verdict.md"
+            path.unlink()
+            path.symlink_to(outside)
+
+        self.fake.on_approve = link_in_its_place
+        message, text = self.finish()
+        self.assertEqual(message, "Factory done: approve.")
+        self.assertIn("(no verdict.md)", text)
+        self.assertNotIn("outside text", text)
 
     def test_the_verdict_md_prose_is_kept_unchanged(self):
         self.write_evidence()

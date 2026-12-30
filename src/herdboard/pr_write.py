@@ -21,7 +21,7 @@ from . import activity, costs, merge, pi_extensions
 from . import start as start_module
 from .agent_review import _notify, _reviewer_status, reviewer_arguments, start_worker
 from .config import thinking_levels
-from .files import NotRegularFile, is_regular, open_regular
+from .files import NotRegularFile, is_regular, open_regular, read_text_regular
 from .model import HerdboardError, commit_type
 from .prompts import Prompts, for_card, log_use
 from .start import Starter, _lock, _read, _write, agent_live, find_record, herdr, safe_key, state_dir, text_state
@@ -341,7 +341,7 @@ def wait(store, ref, folder: Path, writer=None, config_file: Path | None = None)
     """
     folder = Path(folder)
     try:
-        data = json.loads((folder / "pr_write.json").read_text(encoding="utf-8"))
+        data = json.loads(read_text_regular(folder / "pr_write.json", encoding="utf-8"))
     except (OSError, ValueError) as error:
         print(f"herdboard: cannot read the pull request request in {folder}: {error}", file=sys.stderr)
         return 1
