@@ -890,6 +890,8 @@ class HookDoctorTests(unittest.TestCase):
             ('name = "Bad hook"\nevent = "card.moved"\naction = "notify"\ntimeout = 3601', "timeout"),
             ('name = "Bad hook"\nevent = "card.merged"\naction = "notify"\nto = "Review"', "card.moved"),
             ('name = "Bad hook"\nevent = "card.merged"\naction = "notify"\nto = ""', "card.moved"),
+            ('name = "Bad hook"\nevent = "card.moved"\naction = "notify"\nto = " Review "', "whitespace"),
+            ('name = "Bad hook"\nevent = "card.moved"\naction = "notify"\nto = "   "', "whitespace"),
             ('name = "Bad hook"\nevent = "card.moved"\naction = "notify"\ncommand = "echo hi"', "command"),
             ('name = "Bad hook"\nevent = "card.moved"\naction = "notify"\nautomation = "a000"', "automation"),
             ('name = " "\nevent = "card.moved"\naction = "notify"', "name"),

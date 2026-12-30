@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import tomllib
@@ -715,8 +716,8 @@ def check_automations(store):
 
 def check_hooks(store):
     """The hooks file parses, the IDs are unique, and each hook passes the checks of `hooks._check`: a name,
-    a known event and action, a column only on card.moved, an existing board, the command of a run hook or
-    the automation of an automation hook, and a timeout from 1 to 3600 seconds."""
+    a known event and action, a column only on card.moved without surrounding whitespace, an existing board,
+    the command of a run hook or the automation of an automation hook, and a timeout from 1 to 3600 seconds."""
     from . import automations, hooks
 
     path = hooks.definitions_path(store.config)
@@ -816,6 +817,17 @@ def check_hooks(store):
                     f"{item.id}: Only a card.moved hook takes a column (--to); the hook never fires.",
                     path,
                     fix=f'herdboard hook edit {item.id} --to ""',
+                )
+            )
+        if item.event == "card.moved" and item.to is not None and item.to != item.to.strip():
+            column = item.to.strip()
+            findings.append(
+                finding(
+                    "error",
+                    "hook_invalid",
+                    f"{item.id}: The column {item.to!r} has surrounding whitespace; save it as {column!r}.",
+                    path,
+                    fix=f"herdboard hook edit {item.id} --to {shlex.quote(column)}",
                 )
             )
         if item.action != "run" and (item.command or "").strip():

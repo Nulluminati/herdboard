@@ -177,6 +177,17 @@ class MatchingTests(HookTestCase):
         found = [hook.id for hook in hooks.matching(self.config, self.event("card.merged"))]
         self.assertEqual(found, [merged.id])
 
+    def test_a_hand_edited_filter_with_surrounding_whitespace_matches_its_trimmed_value(self):
+        review = self.add(event="card.moved", to="Review", board="inbox")
+        path = hooks.definitions_path(self.config)
+        text = path.read_text(encoding="utf-8")
+        path.write_text(
+            text.replace('to = "Review"', 'to = " Review "').replace('board = "inbox"', 'board = " inbox "'),
+            encoding="utf-8",
+        )
+        found = [hook.id for hook in hooks.matching(self.config, self.event(column="Review"))]
+        self.assertEqual(found, [review.id])
+
     def test_an_automation_hook_skips_a_card_that_an_automation_spawned(self):
         automation = automations.add(self.store, title="Harness review", schedule="every day")
         spawner = self.add(event="card.finished", action="automation", automation=automation.id)

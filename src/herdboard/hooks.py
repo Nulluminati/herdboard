@@ -417,9 +417,11 @@ def matching(config: Config, event: dict, items: list[Hook] | None = None) -> li
     for item in items:
         if not item.enabled or item.event != event.get("event"):
             continue
-        if item.board is not None and item.board != event.get("board"):
+        board = item.board.strip() if item.board is not None else None
+        if board and board != event.get("board"):
             continue
-        if item.to is not None and item.to.casefold() != str(event.get("column") or "").casefold():
+        to = item.to.strip() if item.to is not None else None
+        if to and to.casefold() != str(event.get("column") or "").casefold():
             continue
         if item.action == "automation":
             if spawned is None:
