@@ -1105,7 +1105,7 @@ class TimerTests(unittest.TestCase):
                 "HOME": str(self.root / "home"),
                 "XDG_CONFIG_HOME": str(self.root / "config"),
                 "XDG_STATE_HOME": str(self.root / "state"),
-                "PATH": f"{self.bin}:/usr/bin:/bin",
+                "PATH": str(self.bin),
             },
         )
         env.start()
