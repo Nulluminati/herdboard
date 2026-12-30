@@ -413,7 +413,7 @@ class RunnerTests(HookTestCase):
 
     def test_a_failing_command_records_its_exit_code(self):
         hook = self.add(command="echo oops >&2; exit 3")
-        self.execute(hook)
+        self.execute(hook, worktree=str(self.work))
         self.assertEqual(self.log(self.card_ref)[-1], f"Hook {hook.id} ran: exit 3")
         self.assertIn("oops", hooks.output_path(hook.id).read_text())
         state = hooks.read_state()[hook.id]

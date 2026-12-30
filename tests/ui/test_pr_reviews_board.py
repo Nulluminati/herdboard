@@ -3,7 +3,6 @@
 import unittest
 from datetime import UTC
 from io import StringIO
-from pathlib import Path
 from unittest.mock import Mock, patch
 
 from rich.console import Console
@@ -97,7 +96,13 @@ class PullRequestBoardTests(PilotTestCase):
 
     def app(self, **options):
         app = HerdboardApp(
-            self.store, "inbox", lambda _: [self.path], reload_interval=60, pr_service=self.service, **options
+            self.store,
+            "inbox",
+            lambda _: [self.path],
+            reload_interval=60,
+            pr_service=self.service,
+            config_file=self.root / "config.toml",
+            **options,
         )
         app.animation_level = "none"
         app.notify = lambda message, **kwargs: self.notices.append((message, kwargs.get("severity")))
@@ -380,7 +385,7 @@ class PullRequestBoardTests(PilotTestCase):
         self.service.review.assert_called_once_with(8, "pi", "zai/glm-5.3", "high")
 
     async def test_R_with_pi_saves_the_chosen_level_for_that_model(self):
-        app = self.app(config_file=Path(self.temp.name) / "config.toml")
+        app = self.app()
         with patch("herdboard.board.pi_model_choices", return_value=(None, ["zai/glm-5.3"])):
             async with app.run_test() as pilot:
                 await self.open(app, pilot)

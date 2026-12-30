@@ -1,6 +1,7 @@
 """`herdboard hook`: list, add, edit, remove, on, off, test and the internal exec."""
 
 import json
+import os
 from pathlib import Path
 from unittest.mock import patch
 
@@ -92,7 +93,9 @@ class HookCliTests(CliTestCase):
         card = self.run_json("add", "Fix the login")["card"]
         self.run_json("hook", "test", added["id"], card["ref"])
         _, event_file = self.started[0]
-        result = self.run_json("hook", "exec", added["id"], "--event-file", event_file)
+        # The card has no worktree, so the command runs in the home folder.
+        with patch.dict(os.environ, {"HOME": self.tmp.name}):
+            result = self.run_json("hook", "exec", added["id"], "--event-file", event_file)
         self.assertEqual(result["result"], "exit 0")
         log = activity.read(load_config(self.config), card["ref"])
         self.assertEqual(log[-1]["message"], f"Hook {added['id']} ran: exit 0")

@@ -11,11 +11,11 @@ from pathlib import Path
 
 import pytest
 
+from support import machine_env
 from support.git_env import isolated
 
 os.environ["HERDBOARD_NO_UPDATE_CHECK"] = "1"
-# A test run inside a Herdr pane must not act on that pane, such as the board's restore record for it.
-os.environ.pop("HERDR_PANE_ID", None)
+machine_env.isolate()
 # No test reads the machine's Git config, such as commit.gpgsign, core.hooksPath or url.<base>.insteadOf.
 os.environ.update(isolated())
 
