@@ -452,6 +452,15 @@ class ConfigTest(unittest.TestCase):
         # The last model leaves no empty table behind.
         self.assertNotIn("thinking", path.read_text())
 
+    def test_save_thinking_levels_does_not_replace_the_file_for_the_saved_level(self):
+        from herdboard.config import save_thinking_levels
+
+        path = self.dir / "config.toml"
+        save_thinking_levels(path, "zai/glm-5.3", "high")
+        before = path.stat()
+        save_thinking_levels(path, "zai/glm-5.3", "high")
+        self.assertEqual((path.stat().st_ino, path.stat().st_mtime_ns), (before.st_ino, before.st_mtime_ns))
+
     def test_save_thinking_levels_rejects_a_bad_model_or_level(self):
         from herdboard.config import save_thinking_levels
 
