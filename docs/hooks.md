@@ -24,6 +24,8 @@ A hook can narrow its event:
 - `--board NAME` fires only for cards on that board (`inbox` for the inbox). Without it, the hook fires for every board. A Linear issue's board is the board of its started work's repository.
 - `--to COLUMN` (only `card.moved`) fires only when the card enters that column. Case does not matter.
 
+When you edit `hooks.toml` by hand, spaces around a board or a column do not stop the hook. `herdboard doctor` still reports them.
+
 ## Actions
 
 | Action | What it does | Log line on the card |
