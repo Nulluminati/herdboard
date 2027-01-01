@@ -258,7 +258,7 @@ Errors are JSON on stdout: `{"error": {"code": "...", "message": "..."}}`. Exit 
 | `builder_folder_missing` | `factory <id> --restart` refused: the card's Claude or Codex agent started before herdboard granted it the card's factory folder. Nothing changed. Tell the user the manual steps in the message. |
 | `agent_edit_denied` | You are the card's agent, and the card text is the user's. Record the change with `log` instead. |
 | `linear_edit` | herdboard does not edit Linear issues. Tell the user to edit it in Linear. |
-| `confirmation_required` | `delete` needs `--yes`. `unarchive` needs it when the card's parent is archived too, because the parent comes back with it. Ask the user first, then run it with `--yes`. |
+| `confirmation_required` | `delete` needs `--yes`. `unarchive` needs it when the card's parent is archived too, because the parent comes back with it. `automation remove` and `hook remove` need it too. Ask the user first, then run it with `--yes`. |
 | `linear_delete` | herdboard does not delete Linear issues. Tell the user to delete it in Linear. |
 | `codex_missing` | `mockup` needs the `codex` CLI, logged in with a ChatGPT account. Tell the user. |
 | `no_image`, `timeout` | Codex made no mockup image, or made none in 10 minutes. Tell the user the message. |
